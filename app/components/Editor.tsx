@@ -1326,11 +1326,22 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                 <textarea
                   ref={aiInputRef}
                   rows={1}
-                  placeholder="Describe an edit, or paste images to use as references… (Ctrl+Enter to run)"
+                  placeholder="Describe an edit, or paste images to use as references… (Enter to run, Ctrl+Enter for a new line)"
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    // Enter runs; Ctrl+Enter (or Shift+Enter) starts a new line.
+                    // A textarea ignores Ctrl+Enter, so that line break is
+                    // inserted here by hand, at the caret.
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      const t = e.currentTarget;
+                      const at = t.selectionStart;
+                      const next = t.value.slice(0, at) + "\n" + t.value.slice(t.selectionEnd);
+                      setAiPrompt(next);
+                      requestAnimationFrame(() => t.setSelectionRange(at + 1, at + 1));
+                    } else if (!e.shiftKey) {
                       e.preventDefault();
                       void runAI();
                     }
@@ -1343,7 +1354,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   onClick={() => void runAI()}
                   disabled={aiBusy || !aiPrompt.trim()}
                   style={{ height: 40 }}
-                  title="Ctrl+Enter"
+                  title="Enter"
                 >
                   {aiBusy ? "…" : "Generate"}
                 </button>
@@ -1707,7 +1718,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   </Field>
                 </>
               )}
-              <p style={hint}>Type the edit in the bar over the photo, then Ctrl+Enter.</p>
+              <p style={hint}>Type the edit in the bar over the photo, then press Enter.</p>
               {emptyArea && (
                 <p style={{ ...hint, color: "var(--text)" }}>
                   This photo has empty space around it. Use <strong>Fill empty space</strong> in the bar over the
