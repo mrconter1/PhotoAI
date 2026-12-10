@@ -898,9 +898,12 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
       }
       if (c && !e.ctrlKey && !e.metaKey && !e.altKey && !isTyping(e.target)) {
         const k = e.key;
-        if (k === "ArrowLeft" || k === "ArrowRight") {
+        // A / D are the left-hand ← / →, here as everywhere else.
+        const back = k === "ArrowLeft" || k === "a" || k === "A";
+        const fwd = k === "ArrowRight" || k === "d" || k === "D";
+        if (back || fwd) {
           e.preventDefault();
-          setPick((p) => Math.min(c.n, Math.max(0, p + (k === "ArrowRight" ? 1 : -1))));
+          setPick((p) => Math.min(c.n, Math.max(0, p + (fwd ? 1 : -1))));
           return;
         }
         if (/^[0-9]$/.test(k)) {
@@ -940,15 +943,16 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         // single-key tool / panel shortcuts
         const k = e.key.toLowerCase();
         const handled =
-          ["c", "a", "v", "escape", "i", "t", "f", "r", "arrowleft", "arrowright"].includes(k) ||
+          ["c", "a", "d", "e", "v", "escape", "i", "t", "f", "r", "arrowleft", "arrowright"].includes(k) ||
           (e.key === "Enter" && panelRef.current === "crop");
         if (handled) e.preventDefault(); // don't let the key type into a field it may focus
-        // ← / → walk the versions. The same step as the History arrows, so the
-        // counter in the sidebar is the readout for both.
-        if (k === "arrowleft") stepBack();
-        else if (k === "arrowright") stepForward();
+        // ← / → (or A / D, for the left hand) walk the versions. The same step
+        // as the History arrows, so the counter in the sidebar is the readout
+        // for both.
+        if (k === "arrowleft" || k === "a") stepBack();
+        else if (k === "arrowright" || k === "d") stepForward();
         else if (k === "c") setPanel((p) => (p === "crop" ? null : "crop"));
-        else if (k === "a") setPanel((p) => (p === "ai" ? null : "ai"));
+        else if (k === "e") setPanel((p) => (p === "ai" ? null : "ai")); // E for Edit; A is history
         else if (k === "i") setPanel((p) => (p === "adjust" ? null : "adjust"));
         else if (k === "t") setTransformOpen((v) => !v);
         else if (k === "v" || k === "escape") {
@@ -1832,7 +1836,7 @@ function Sidebar(props: {
         icon="ai"
         label="AI Edit"
         disabled={!props.hasImage || props.choosing}
-        keyHint="A"
+        keyHint="E"
         kind="panel"
         active={props.panel === "ai"}
         onClick={() => props.onPanel("ai")}

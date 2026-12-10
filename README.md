@@ -16,7 +16,7 @@ generative edits and compare before/after.
 - **Crop in or out** — rule-of-thirds crop with corner handles, ratio presets,
   and +10/25/50% buttons that grow the canvas past the photo. The added area is
   empty, and is what the AI fills.
-- **AI Edit** — describe a change; the photo is sent to an image model (Google
+- **AI Edit** (E, open by default) — describe a change; the photo is sent to an image model (Google
   Gemini or OpenAI gpt-image, whichever you pick) and returned as a new layer
 - **Reference images** - paste (Ctrl+V), drop on the AI bar, or pick with +
   up to three extra images to send beside the photo ("put this logo on the
@@ -26,14 +26,14 @@ generative edits and compare before/after.
   model is not deterministic) and Restore puts it back in the box to change
 - **Versions** — ask for 1 to 4 results per run. One is applied straight away;
   several are held out of the history until you pick, with a thumbnail strip of
-  the original plus each result (← / → to step, Enter to keep, Esc to discard).
+  the original plus each result (← / → or A / D to step, Enter to keep, Esc to discard).
   **Save all** writes every version into a folder you pick (`<name>-variant-1.png`
   and so on, never overwriting a file already there) and leaves the choice open
 - **Fill empty space** — one-click outpaint of the area a crop-out added. The
   empty band is painted flat grey for the upload and described to the model by
   side and width, and the request asks for the padded canvas's own aspect ratio.
 - **Compare** — hold the original or the previous step up against where you are
-- **History** — ← / → step through every state (also Ctrl+Z / Ctrl+Y)
+- **History** — ← / → or A / D step through every state (also Ctrl+Z / Ctrl+Y)
 - **Save** — a real Save As dialog where the browser supports one, so the folder
   is chosen rather than guessed; otherwise Downloads, and the app says so
 
