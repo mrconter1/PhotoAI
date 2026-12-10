@@ -117,4 +117,7 @@ vercel --prod
 - OpenAI edits are sent at one of the three fixed sizes every gpt-image model
   accepts (square, 1536×1024, 1024×1536), with `input_fidelity=high` where the
   model takes it; the Google path sends the aspect ratio and resolution tier.
+- Google resolution defaults to **Match photo**: 1K, 2K or 4K, whichever is
+  nearest the photo's long edge (cut-offs 1448 and 2896 px), so a result comes
+  back about as large as the photo went in.
 - Everything stays in the browser except the AI request.

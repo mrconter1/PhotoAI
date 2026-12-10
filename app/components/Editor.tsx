@@ -38,6 +38,7 @@ import {
   OPENAI_ASPECTS,
   OPENAI_QUALITIES,
   PROVIDER_NAME,
+  googleTierFor,
   providerOf,
 } from "@/lib/providers";
 import { hint } from "./styles";
@@ -221,6 +222,12 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
   // AI settings live in the workspace, shared by every tab. Read here under
   // the names the rest of the editor grew up with.
   const { model: aiModel, aspect: aiAspect, size: aiSize, count: aiCount } = ai;
+  // For Google, no resolution picked means "Match photo": the tier nearest the
+  // photo's own size, so the result comes back about as large as it went in.
+  const sizeFor = (w: number, h: number) => (providerOf(aiModel) === "google" && !aiSize ? googleTierFor(w, h) : aiSize);
+  // What that comes to for the photo on screen, for the labels.
+  const photoTier = img ? googleTierFor(img.naturalWidth, img.naturalHeight) : null;
+  const effectiveSize = img ? sizeFor(img.naturalWidth, img.naturalHeight) : aiSize;
   const provider = providerOf(aiModel);
   // Aspect and size mean different things to the two providers (a ratio and a
   // resolution tier for Google, a fixed size and a quality tier for OpenAI),
@@ -617,9 +624,10 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         // what they leave of the budget (never less than half of it).
         const sending = refsRef.current;
         const refBytes = sending.reduce((sum, r) => sum + r.blob.size, 0);
+        const size = sizeFor(flat.naturalWidth, flat.naturalHeight);
         const { blob, width, height } = await encodeForUpload(
           flat,
-          AI_MAX_EDGE[aiSize] ?? AI_MAX_EDGE[""],
+          AI_MAX_EDGE[size] ?? AI_MAX_EDGE[""],
           Math.max(AI_MAX_UPLOAD_BYTES / 2, AI_MAX_UPLOAD_BYTES - refBytes),
           margins ? EMPTY_FILL : undefined
         );
@@ -646,7 +654,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           if (aiModel) form.append("model", aiModel);
           form.append("provider", provider);
           if (aspect) form.append("aspectRatio", aspect);
-          if (aiSize) form.append("imageSize", aiSize);
+          if (size) form.append("imageSize", size);
 
           const res = await fetch("/api/ai-edit", { method: "POST", body: form });
           if (!res.ok) throw new Error(await errorFromResponse(res));
@@ -1439,7 +1447,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   {aiCount === 1 ? "applied straight away" : "you pick one afterwards"}
                 </span>
                 <span style={{ ...hint, fontSize: 11, marginLeft: "auto" }}>
-                  {lastUpload ? `Sent ${lastUpload}` : `Sends a copy at up to ${AI_MAX_EDGE[aiSize] ?? AI_MAX_EDGE[""]} px`}
+                  {lastUpload ? `Sent ${lastUpload}` : `Sends a copy at up to ${AI_MAX_EDGE[effectiveSize] ?? AI_MAX_EDGE[""]} px`}
                 </span>
               </div>
             </div>
@@ -1692,13 +1700,13 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   </Field>
                   <Field
                     label="Resolution"
-                    hint={`Also sets how large a copy is uploaded: up to ${AI_MAX_EDGE[aiSize] ?? AI_MAX_EDGE[""]} px on the long edge.`}
+                    hint={`Match photo picks the tier nearest the photo's own size. Also sets how large a copy is uploaded: up to ${AI_MAX_EDGE[effectiveSize] ?? AI_MAX_EDGE[""]} px on the long edge.`}
                   >
                     <Select
                       value={aiSize}
                       onChange={setAiSize}
                       options={[
-                        { value: "", label: "Model default" },
+                        { value: "", label: photoTier ? `Match photo (${photoTier})` : "Match photo" },
                         ...GOOGLE_SIZES.map((s) => ({ value: s, label: s })),
                       ]}
                     />
