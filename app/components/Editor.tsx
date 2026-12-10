@@ -906,6 +906,13 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           setPick((p) => Math.min(c.n, Math.max(0, p + (fwd ? 1 : -1))));
           return;
         }
+        // § (the key left of 1 on a Swedish keyboard; ` elsewhere) or 0 is the
+        // original, 1..n the versions, in the order the strip shows them.
+        if (k === "§" || e.code === "Backquote") {
+          e.preventDefault();
+          setPick(0);
+          return;
+        }
         if (/^[0-9]$/.test(k)) {
           e.preventDefault();
           setPick(Math.min(c.n, Number(k)));
@@ -1362,12 +1369,12 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   {candidates.length} versions came back - pick the one you want
                 </span>
                 <span style={{ ...hint, fontSize: 11, marginLeft: "auto" }}>
-                  ← → to step, Enter to keep, Esc to discard
+                  § original, 1-{candidates.length} versions, ← → or A D to step, Enter to keep, Esc to discard
                 </span>
               </div>
 
               <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
-                {[{ url: current, name: "Original" }, ...candidates.map((c, i) => ({ url: c.url, name: `${i + 1}` }))].map(
+                {[{ url: current, name: "§ Original" }, ...candidates.map((c, i) => ({ url: c.url, name: `${i + 1}` }))].map(
                   (t, i) => (
                     <button
                       key={t.url ?? i}
