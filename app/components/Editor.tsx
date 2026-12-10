@@ -2078,12 +2078,7 @@ const TIPS: Record<string, TipText> = {
     body: "Pick a picture from this computer to work on. You can also drag a file straight onto the photo area.",
     keys: "Ctrl+O",
   },
-  save: {
-    title: "Save the photo",
-    body:
-      "Opens a menu: save the current image, or the original and the latest version side by side. Ctrl+S saves the current image straight away.",
-    keys: "Ctrl+S",
-  },
+  // No `save` tip: hovering Save opens its menu, whose items explain themselves.
   saveCurrent: {
     title: "Current image",
     body:
