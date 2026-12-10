@@ -1122,7 +1122,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         }}
         onOpen={onOpen}
         saveOpen={saveOpen}
-        onSaveToggle={() => setSaveOpen((v) => !v)}
+        onSaveOpen={(open) => setSaveOpen((v) => (open === undefined ? !v : open))}
         onSave={() => {
           setSaveOpen(false);
           void doDownload();
@@ -1826,7 +1826,7 @@ function Sidebar(props: {
   onTransform: (rotate: number, flipH?: boolean, flipV?: boolean) => void;
   onOpen: () => void;
   saveOpen: boolean;
-  onSaveToggle: () => void;
+  onSaveOpen: (open?: boolean) => void; // no argument = toggle
   onSave: () => void;
   onSaveSideBySide: () => void;
   dirty: boolean;
@@ -1856,6 +1856,28 @@ function Sidebar(props: {
     const r = saveRef.current?.getBoundingClientRect();
     if (r) setSaveAt({ left: r.right + 8, top: r.top - 6 });
   }, [props.saveOpen]);
+  // The Save menu opens on hover as well as on click. Leaving closes it after a
+  // short grace, so the pointer can cross the gap to the menu; the menu is a
+  // DOM child of the wrapper, so moving onto it counts as still inside.
+  const saveLeave = useRef<number | undefined>(undefined);
+  const { saveOpen, onSaveOpen } = props;
+  const hoverSave = (inside: boolean) => {
+    window.clearTimeout(saveLeave.current);
+    if (props.choosing || !props.hasImage) return;
+    if (inside) onSaveOpen(true);
+    else saveLeave.current = window.setTimeout(() => onSaveOpen(false), 250);
+  };
+  // A click anywhere else closes it (there is no catcher layer, which would
+  // keep the pointer "inside" and the menu open forever).
+  useEffect(() => {
+    if (!saveOpen) return;
+    const away = (e: MouseEvent) => {
+      if (!saveRef.current?.contains(e.target as Node)) onSaveOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [saveOpen, onSaveOpen]);
+  useEffect(() => () => window.clearTimeout(saveLeave.current), []);
 
   return (
     <nav style={sidebar}>
@@ -1865,20 +1887,19 @@ function Sidebar(props: {
 
       <GroupLabel>File</GroupLabel>
       <Entry icon="open" label="Open" keyHint="Ctrl+O" onClick={props.onOpen} disabled={props.choosing} />
-      <div ref={saveRef}>
+      <div ref={saveRef} onMouseEnter={() => hoverSave(true)} onMouseLeave={() => hoverSave(false)}>
         <Entry
           icon="save"
           label={props.canPick ? "Save as…" : "Save"}
           keyHint="Ctrl+S"
           kind="popup"
           active={props.saveOpen}
-          onClick={props.onSaveToggle}
+          onClick={() => props.onSaveOpen(true)} // hover already opened it; a click must not close it
           dot={props.dirty}
           disabled={!props.hasImage || props.choosing}
         />
         {props.saveOpen && saveAt && (
           <>
-            <div style={popupCatcher} onClick={props.onSaveToggle} />
             <div style={{ ...popup, left: saveAt.left, top: saveAt.top }}>
               <Tip tip={TIPS.saveCurrent}>
                 <button style={{ width: "100%", textAlign: "left" }} onClick={props.onSave}>
