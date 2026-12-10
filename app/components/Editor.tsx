@@ -1442,19 +1442,6 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   {lastUpload ? `Sent ${lastUpload}` : `Sends a copy at up to ${AI_MAX_EDGE[aiSize] ?? AI_MAX_EDGE[""]} px`}
                 </span>
               </div>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8, alignItems: "center" }}>
-                {["Remove background", "Black & white film", "Enhance & sharpen", "Golden-hour light"].map((p) => (
-                  <button
-                    key={p}
-                    style={{ fontSize: 11, padding: "4px 8px" }}
-                    onClick={() => setAiPrompt(p)}
-                    disabled={aiBusy}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
             </div>
           )}
 
