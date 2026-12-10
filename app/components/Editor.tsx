@@ -180,7 +180,8 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
 
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [adjust, setAdjust] = useState<Adjustments>(NEUTRAL_ADJUSTMENTS);
-  const [panel, setPanel] = useState<Panel>(null);
+  // AI Edit is the tool the app is for, so every photo opens with it ready.
+  const [panel, setPanel] = useState<Panel>("ai");
   const [transformOpen, setTransformOpen] = useState(false);
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
   const [cropAspect, setCropAspect] = useState<number | null>(null); // pixel w/h; null = free
