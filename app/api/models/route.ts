@@ -3,7 +3,7 @@ import { ModelInfo } from "@/lib/providers";
 
 export const runtime = "nodejs";
 
-const DEFAULT_GOOGLE = "gemini-3.1-flash-image";
+const DEFAULT_GOOGLE = "gemini-nano-banana-3";
 
 // Lists the account's image-capable Gemini models via the ListModels REST API.
 // Most are named gemini-*-image, but not all: Nano Banana 3 is listed as
