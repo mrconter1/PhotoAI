@@ -35,7 +35,10 @@ generative edits and compare before/after.
 - **Compare** — hold Tab to see the original from anywhere (mid-history or while picking versions), let go to return; or hold the original or the previous step up against where you are
 - **History** — ← / → or A / D step through every state (also Ctrl+Z / Ctrl+Y)
 - **Save** — a real Save As dialog where the browser supports one, so the folder
-  is chosen rather than guessed; otherwise Downloads, and the app says so
+  is chosen rather than guessed; otherwise Downloads, and the app says so.
+  The Save menu offers **Current image** (what you see, also Ctrl+S) and
+  **Side by side** (the original left, the latest version right, at the same
+  height, in one PNG for showing someone the change)
 
 ## Architecture
 

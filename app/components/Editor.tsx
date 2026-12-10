@@ -12,6 +12,8 @@ import {
   adjustmentsToFilter,
   bakeToUrl,
   canPickSaveLocation,
+  canvasFitScale,
+  canvasToUrl,
   clampCrop,
   emptyMargins,
   encodeForUpload,
@@ -183,6 +185,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
   // AI Edit is the tool the app is for, so every photo opens with it ready.
   const [panel, setPanel] = useState<Panel>("ai");
   const [transformOpen, setTransformOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false); // the Save menu: current image / side by side
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
   const [cropAspect, setCropAspect] = useState<number | null>(null); // pixel w/h; null = free
   // Which way a ratio button works: trim the photo down to it, or grow past the
@@ -755,6 +758,50 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
     }
   }, [choosing, flatten, sourceName]);
 
+  /**
+   * One image with the original on the left and the latest version on the
+   * right, for showing someone what changed. Both are drawn at the same
+   * height (the taller of the two) with a thin white gap between them, and the
+   * whole is scaled down only if it would not fit a canvas. It is an extra
+   * file: the photo's own saved state is untouched.
+   */
+  const saveSideBySide = useCallback(async () => {
+    if (choosing) return;
+    const first = historyRef.current[0];
+    if (!first) return;
+    try {
+      const latest = await flatten();
+      const original = await loadImage(first);
+      const h = Math.max(original.naturalHeight, latest.naturalHeight);
+      const wA = (original.naturalWidth * h) / original.naturalHeight;
+      const wB = (latest.naturalWidth * h) / latest.naturalHeight;
+      const gap = Math.max(4, Math.round(h * 0.015));
+      const s = canvasFitScale(wA + gap + wB, h);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round((wA + gap + wB) * s);
+      canvas.height = Math.round(h * s);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Could not draw the side-by-side image.");
+      ctx.imageSmoothingQuality = "high";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(Math.round(wA * s), 0, Math.ceil(gap * s), canvas.height);
+      ctx.drawImage(original, 0, 0, wA * s, h * s);
+      ctx.drawImage(latest, (wA + gap) * s, 0, wB * s, h * s);
+      const url = await canvasToUrl(canvas);
+      // A fallback download reads the URL after this returns, so it is freed later.
+      window.setTimeout(() => revoke(url), 60_000);
+      const result = await saveImageAs(url, exportName(sourceName, "png", "side-by-side"), "image/png");
+      if (!result) return; // the Save dialog was closed; nothing was written
+      setNotice(
+        result.method === "picker"
+          ? `Saved the side-by-side as ${result.name}, in the folder you picked.`
+          : `Saved the side-by-side as ${result.name} in this browser's Downloads folder (Ctrl+J opens it).`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the side-by-side image.");
+    }
+  }, [choosing, flatten, sourceName]);
+
   // Unsaved changes = current differs from the last opened/saved image,
   // or there are uncommitted live adjustments.
   const dirty =
@@ -980,6 +1027,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         else if (k === "v" || k === "escape") {
           setPanel(null);
           setTransformOpen(false);
+          setSaveOpen(false);
         } else if (k === "f") toggleFullscreen();
         else if (k === "r") fitRef.current();
         else if (e.key === "Enter" && panelRef.current === "crop") applyCropRef.current();
@@ -1073,7 +1121,16 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           void applyTransform(r, fh, fv);
         }}
         onOpen={onOpen}
-        onSave={doDownload}
+        saveOpen={saveOpen}
+        onSaveToggle={() => setSaveOpen((v) => !v)}
+        onSave={() => {
+          setSaveOpen(false);
+          void doDownload();
+        }}
+        onSaveSideBySide={() => {
+          setSaveOpen(false);
+          void saveSideBySide();
+        }}
         dirty={dirty}
         canPick={canPick}
         lastSave={lastSave}
@@ -1768,7 +1825,10 @@ function Sidebar(props: {
   onTransformToggle: () => void;
   onTransform: (rotate: number, flipH?: boolean, flipV?: boolean) => void;
   onOpen: () => void;
+  saveOpen: boolean;
+  onSaveToggle: () => void;
   onSave: () => void;
+  onSaveSideBySide: () => void;
   dirty: boolean;
   canPick: boolean;
   lastSave: { method: "picker" | "download"; name: string } | null;
@@ -1789,6 +1849,13 @@ function Sidebar(props: {
     const r = transformRef.current?.getBoundingClientRect();
     if (r) setPopupAt({ left: r.right + 8, top: r.top - 6 });
   }, [props.transformOpen]);
+  const saveRef = useRef<HTMLDivElement>(null);
+  const [saveAt, setSaveAt] = useState<{ left: number; top: number } | null>(null);
+  useEffect(() => {
+    if (!props.saveOpen) return setSaveAt(null);
+    const r = saveRef.current?.getBoundingClientRect();
+    if (r) setSaveAt({ left: r.right + 8, top: r.top - 6 });
+  }, [props.saveOpen]);
 
   return (
     <nav style={sidebar}>
@@ -1798,14 +1865,35 @@ function Sidebar(props: {
 
       <GroupLabel>File</GroupLabel>
       <Entry icon="open" label="Open" keyHint="Ctrl+O" onClick={props.onOpen} disabled={props.choosing} />
-      <Entry
-        icon="save"
-        label={props.canPick ? "Save as…" : "Save"}
-        keyHint="Ctrl+S"
-        onClick={props.onSave}
-        dot={props.dirty}
-        disabled={!props.hasImage || props.choosing}
-      />
+      <div ref={saveRef}>
+        <Entry
+          icon="save"
+          label={props.canPick ? "Save as…" : "Save"}
+          keyHint="Ctrl+S"
+          kind="popup"
+          active={props.saveOpen}
+          onClick={props.onSaveToggle}
+          dot={props.dirty}
+          disabled={!props.hasImage || props.choosing}
+        />
+        {props.saveOpen && saveAt && (
+          <>
+            <div style={popupCatcher} onClick={props.onSaveToggle} />
+            <div style={{ ...popup, left: saveAt.left, top: saveAt.top }}>
+              <Tip tip={TIPS.saveCurrent}>
+                <button style={{ width: "100%", textAlign: "left" }} onClick={props.onSave}>
+                  Current image
+                </button>
+              </Tip>
+              <Tip tip={TIPS.saveSideBySide}>
+                <button style={{ width: "100%", textAlign: "left" }} onClick={props.onSaveSideBySide}>
+                  Side by side
+                </button>
+              </Tip>
+            </div>
+          </>
+        )}
+      </div>
       {/* Where the file goes, said before and after the fact - the commonest
           way to lose an edited photo is never being told where it landed. */}
       <div style={saveWhere}>
@@ -1972,8 +2060,19 @@ const TIPS: Record<string, TipText> = {
   save: {
     title: "Save the photo",
     body:
-      "Writes the picture exactly as it looks now. Your browser asks which folder to put it in, and the menu then shows the name it was saved under.",
+      "Opens a menu: save the current image, or the original and the latest version side by side. Ctrl+S saves the current image straight away.",
     keys: "Ctrl+S",
+  },
+  saveCurrent: {
+    title: "Current image",
+    body:
+      "Saves exactly what you see now, with every edit applied. Your browser asks which folder to put it in, and the menu then shows the name it was saved under.",
+    keys: "Ctrl+S",
+  },
+  saveSideBySide: {
+    title: "Side by side",
+    body:
+      "Saves one image with the original on the left and the latest version on the right, at the same height, so anyone can compare them.",
   },
   crop: {
     title: "Crop",
