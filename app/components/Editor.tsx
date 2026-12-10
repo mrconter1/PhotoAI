@@ -432,7 +432,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
       setSavedUrl(url); // freshly opened = clean
       setSourceName(file.name || null);
       setLastSave(null);
-      setPanel("adjust");
+      setPanel("ai"); // every photo opens with AI Edit ready (it used to open Adjustments)
       if (scaledFrom) {
         setNotice(
           `${scaledFrom.w} × ${scaledFrom.h} px is past what this browser can hold on a canvas - ` +
