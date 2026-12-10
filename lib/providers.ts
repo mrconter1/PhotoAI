@@ -24,7 +24,18 @@ export const MAX_REFERENCES = 3;
 
 /** The aspect ratios a Google model accepts, as sent. "" = match the input. */
 export const GOOGLE_ASPECTS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"];
-export const GOOGLE_SIZES = ["1K", "2K", "4K"]; // "" = model default
+export const GOOGLE_SIZES = ["1K", "2K", "4K"]; // "" = match the photo (googleTierFor)
+
+/**
+ * The Google resolution tier closest to a photo's long edge, for "Match
+ * photo": 1K is about 1024 px, 2K about 2048, 4K about 4096, and the cut-offs
+ * sit halfway between them (geometrically), so a 3000 px phone photo asks
+ * for 4K and a 1200 px screenshot for 1K.
+ */
+export function googleTierFor(width: number, height: number): string {
+  const edge = Math.max(width, height);
+  return edge <= 1448 ? "1K" : edge <= 2896 ? "2K" : "4K";
+}
 
 /**
  * OpenAI's three fixed sizes, which every gpt-image model accepts (the newer
