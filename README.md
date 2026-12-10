@@ -89,7 +89,9 @@ npm run dev
 
 Google keys come from https://aistudio.google.com/apikey, OpenAI keys from
 https://platform.openai.com/api-keys. One is enough; with both set the picker
-shows both providers' models. The default is `gemini-3.1-flash-image`
+shows both providers' models. Google's list is every model whose id says
+`image` or whose id or display name says Nano Banana, so Nano Banana 3
+(`gemini-nano-banana-3`, no "image" in its id) is offered too. The default is `gemini-3.1-flash-image`
 (override with `GOOGLE_IMAGE_MODEL`); the model, aspect/size, quality and
 version count you pick are remembered in the browser.
 
