@@ -32,7 +32,7 @@ generative edits and compare before/after.
 - **Fill empty space** — one-click outpaint of the area a crop-out added. The
   empty band is painted flat grey for the upload and described to the model by
   side and width, and the request asks for the padded canvas's own aspect ratio.
-- **Compare** — hold the original or the previous step up against where you are
+- **Compare** — hold Tab to see the original from anywhere (mid-history or while picking versions), let go to return; or hold the original or the previous step up against where you are
 - **History** — ← / → or A / D step through every state (also Ctrl+Z / Ctrl+Y)
 - **Save** — a real Save As dialog where the browser supports one, so the folder
   is chosen rather than guessed; otherwise Downloads, and the app says so

@@ -269,7 +269,15 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
   // selected candidate, so every measurement below - sizing, framing, the
   // status bar - reports the picture in front of you rather than the committed
   // one behind it.
-  const shown = (candidates && pick > 0 ? candidates[pick - 1].url : null) ?? current;
+  //
+  // Holding Tab peeks at the original (the first state in the history) from
+  // anywhere - mid-history or while judging versions - and letting go puts
+  // back whatever was there. Nothing is committed or moved by it.
+  const [peek, setPeek] = useState(false);
+  const shown =
+    (peek && history.length ? history[0] : null) ??
+    (candidates && pick > 0 ? candidates[pick - 1].url : null) ??
+    current;
 
   useEffect(() => {
     if (!shown) return;
@@ -888,6 +896,13 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
       t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
     const down = (e: KeyboardEvent) => {
       if (!activeRef.current) return;
+      // Tab held = the original, always: before the picker and every other
+      // shortcut, and even from a text field, so it never moves focus.
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) setPeek(true);
+        return;
+      }
       // Judging results takes the keyboard over: the same ← / → that walk the
       // history walk the versions, and nothing else should reach the image
       // while there is an unanswered question on screen.
@@ -970,8 +985,20 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         else if (e.key === "Enter" && panelRef.current === "crop") applyCropRef.current();
       }
     };
+    // Letting go of Tab, or the window losing focus while it is held (the
+    // keyup then never arrives), ends the peek.
+    const up = (e: KeyboardEvent) => {
+      if (e.key === "Tab") setPeek(false);
+    };
+    const blur = () => setPeek(false);
     window.addEventListener("keydown", down);
-    return () => window.removeEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+    };
   }, [toggleLast, stepBack, stepForward]);
 
   // Pasting an image while the AI bar is up adds it as a reference. Text still
@@ -1102,7 +1129,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   top: imgBox.top,
                   width: imgBox.width,
                   height: imgBox.height,
-                  filter,
+                  filter: peek ? "none" : filter, // the original, without a live adjustment over it
                   imageRendering: view.zoom > 3 ? "pixelated" : "auto",
                   boxShadow: "0 0 0 1px rgba(255,255,255,0.08), 0 12px 40px rgba(0,0,0,0.5)",
                 }}
@@ -1122,7 +1149,10 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           {/* Messages float over the stage rather than hiding in the panel,
               which can be closed - an error there could go unseen entirely. */}
           <div style={toastWrap}>
-            {compareFrom !== null && (
+            {peek && history.length > 0 && (
+              <div style={compareBadge}>Showing the original - let go of Tab to return</div>
+            )}
+            {!peek && compareFrom !== null && (
               <button onClick={endCompare} style={compareBadge} title="Back to where you were">
                 Comparing · showing step {index + 1},{" "}
                 {(current && labelsRef.current.get(current)) || "an earlier step"} — click to return to step{" "}
