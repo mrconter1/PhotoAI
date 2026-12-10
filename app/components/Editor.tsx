@@ -1022,7 +1022,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         else if (k === "arrowright" || k === "d") stepForward();
         else if (k === "c") setPanel((p) => (p === "crop" ? null : "crop"));
         else if (k === "e") setPanel((p) => (p === "ai" ? null : "ai")); // E for Edit; A is history
-        else if (k === "i") setPanel((p) => (p === "adjust" ? null : "adjust"));
+        // I (Adjustments) is gone with its sidebar entry.
         else if (k === "t") setTransformOpen((v) => !v);
         else if (k === "v" || k === "escape") {
           setPanel(null);
@@ -1970,15 +1970,6 @@ function Sidebar(props: {
         )}
       </div>
       <Entry
-        icon="adjust"
-        label="Adjustments"
-        disabled={!props.hasImage || props.choosing}
-        keyHint="I"
-        kind="panel"
-        active={props.panel === "adjust"}
-        onClick={() => props.onPanel("adjust")}
-      />
-      <Entry
         icon="ai"
         label="AI Edit"
         disabled={!props.hasImage || props.choosing}
@@ -1991,8 +1982,6 @@ function Sidebar(props: {
       <GroupLabel>View</GroupLabel>
       <Entry icon="zoomIn" label="Zoom in" onClick={props.onZoomIn} disabled={!props.hasImage} />
       <Entry icon="zoomOut" label="Zoom out" onClick={props.onZoomOut} disabled={!props.hasImage} />
-      <Entry icon="fit" label="Fit to window" keyHint="R" onClick={props.onFit} disabled={!props.hasImage} />
-      <Entry icon="fullscreen" label="Fullscreen" keyHint="F" onClick={props.onFullscreen} disabled={!props.hasImage} />
 
       <p style={{ ...hint, fontSize: 11, padding: "14px 14px 0" }}>Drag to pan · scroll to zoom</p>
 

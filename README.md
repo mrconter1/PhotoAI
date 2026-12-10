@@ -11,7 +11,6 @@ generative edits and compare before/after.
 - **Tabs** - each keeps its own history, zoom and open panel. Click to switch
   (Alt+1..9 too), middle-click or × to close. A tab with unsaved edits asks
   before it closes: save, discard, or cancel.
-- **Adjust** — brightness, contrast, saturation, warmth, grayscale, blur (live CSS-filter preview, baked on apply)
 - **Transform** — rotate 90°, flip horizontal/vertical
 - **Crop in or out** — rule-of-thirds crop with corner handles, ratio presets,
   and +10/25/50% buttons that grow the canvas past the photo. The added area is
@@ -114,7 +113,7 @@ vercel --prod
 
 ## Notes
 
-- Adjust/crop/transform work fully offline. Only **AI Edit** needs an API key.
+- Crop/transform work fully offline. Only **AI Edit** needs an API key.
 - OpenAI edits are sent at one of the three fixed sizes every gpt-image model
   accepts (square, 1536×1024, 1024×1536), with `input_fidelity=high` where the
   model takes it; the Google path sends the aspect ratio and resolution tier.
