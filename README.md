@@ -36,8 +36,8 @@ generative edits and compare before/after.
 - **Save** — a real Save As dialog where the browser supports one, so the folder
   is chosen rather than guessed; otherwise Downloads, and the app says so.
   The Save menu offers **Current image** (what you see, also Ctrl+S) and
-  **Side by side** (the original left, the latest version right, at the same
-  height, in one PNG for showing someone the change)
+  **Side by side** (the original left, the latest version right, edge to
+  edge, scaled to one photo's pixel count, in one PNG for showing the change)
 
 ## Architecture
 

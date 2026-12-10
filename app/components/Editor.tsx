@@ -761,9 +761,10 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
   /**
    * One image with the original on the left and the latest version on the
    * right, for showing someone what changed. Both are drawn at the same
-   * height (the taller of the two) with a thin white gap between them, and the
-   * whole is scaled down only if it would not fit a canvas. It is an extra
-   * file: the photo's own saved state is untouched.
+   * height, edge to edge with no gap, and the pair is scaled to the pixel
+   * count of the latest image alone, so the file is about the size of one
+   * photo rather than two. It is an extra file: the photo's own saved state
+   * is untouched.
    */
   const saveSideBySide = useCallback(async () => {
     if (choosing) return;
@@ -775,18 +776,18 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
       const h = Math.max(original.naturalHeight, latest.naturalHeight);
       const wA = (original.naturalWidth * h) / original.naturalHeight;
       const wB = (latest.naturalWidth * h) / latest.naturalHeight;
-      const gap = Math.max(4, Math.round(h * 0.015));
-      const s = canvasFitScale(wA + gap + wB, h);
+      // Same pixel count as the latest image: area scales with the square.
+      const oneImage = latest.naturalWidth * latest.naturalHeight;
+      const s = Math.min(1, Math.sqrt(oneImage / ((wA + wB) * h)), canvasFitScale(wA + wB, h));
+      const left = Math.round(wA * s);
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round((wA + gap + wB) * s);
+      canvas.width = left + Math.round(wB * s);
       canvas.height = Math.round(h * s);
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Could not draw the side-by-side image.");
       ctx.imageSmoothingQuality = "high";
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(Math.round(wA * s), 0, Math.ceil(gap * s), canvas.height);
-      ctx.drawImage(original, 0, 0, wA * s, h * s);
-      ctx.drawImage(latest, (wA + gap) * s, 0, wB * s, h * s);
+      ctx.drawImage(original, 0, 0, left, canvas.height);
+      ctx.drawImage(latest, left, 0, canvas.width - left, canvas.height);
       const url = await canvasToUrl(canvas);
       // A fallback download reads the URL after this returns, so it is freed later.
       window.setTimeout(() => revoke(url), 60_000);
@@ -2077,7 +2078,7 @@ const TIPS: Record<string, TipText> = {
   saveSideBySide: {
     title: "Side by side",
     body:
-      "Saves one image with the original on the left and the latest version on the right, at the same height, so anyone can compare them.",
+      "Saves one image with the original on the left and the latest version on the right, edge to edge and about the size of one photo, so anyone can compare them.",
   },
   crop: {
     title: "Crop",
