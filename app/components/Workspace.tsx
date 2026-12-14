@@ -35,6 +35,17 @@ export default function Workspace() {
   const [ai, setAiState] = useState<AiSettings>(DEFAULT_AI);
   const setAi = useCallback((patch: Partial<AiSettings>) => setAiState((a) => ({ ...a, ...patch })), []);
   const hydrated = useRef(false);
+  // The access code a deployment may ask for (ACCESS_CODE on the server). Kept
+  // apart from the AI settings: it is a credential, not a preference.
+  const [codeRequired, setCodeRequired] = useState(false);
+  const [accessCode, setAccessCodeState] = useState("");
+  const setAccessCode = useCallback((code: string) => {
+    setAccessCodeState(code);
+    try {
+      localStorage.setItem("photoai:code", code);
+    } catch {}
+  }, []);
+  const onCodeRequired = useCallback(() => setCodeRequired(true), []);
 
   // restore saved AI settings (client-only) before anything overrides them
   useEffect(() => {
@@ -49,6 +60,7 @@ export default function Workspace() {
         if (Number.isInteger(s.count)) patch.count = Math.min(MAX_VERSIONS, Math.max(1, s.count));
         setAi(patch);
       }
+      setAccessCodeState(localStorage.getItem("photoai:code") ?? "");
     } catch {}
     hydrated.current = true;
   }, [setAi]);
@@ -68,6 +80,7 @@ export default function Workspace() {
     fetch("/api/models")
       .then((r) => r.json())
       .then((d) => {
+        if (d.accessCodeRequired) setCodeRequired(true);
         if (Array.isArray(d.models) && d.models.length) {
           const list = d.models as ModelInfo[];
           setModels(list);
@@ -275,6 +288,10 @@ export default function Workspace() {
           models={models}
           ai={ai}
           setAi={setAi}
+          codeRequired={codeRequired}
+          accessCode={accessCode}
+          setAccessCode={setAccessCode}
+          onCodeRequired={onCodeRequired}
           dragging={dragging}
         />
       ))}

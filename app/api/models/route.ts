@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ModelInfo } from "@/lib/providers";
+import { accessCodeRequired } from "@/lib/guard";
 
 export const runtime = "nodejs";
 
@@ -81,6 +82,9 @@ export async function GET() {
     models,
     default: preferred,
     providers: { google: !!google, openai: !!openai },
+    // Tells the UI to show the access code field. The listing itself costs
+    // nothing, so it stays open; only /api/ai-edit checks the code.
+    accessCodeRequired: accessCodeRequired(),
     ...(errors.length ? { errors } : {}),
   });
 }
