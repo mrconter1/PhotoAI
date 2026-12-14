@@ -12,6 +12,8 @@ import {
   adjustmentsToFilter,
   bakeToUrl,
   canPickSaveLocation,
+  canvasFitScale,
+  canvasToUrl,
   clampCrop,
   emptyMargins,
   encodeForUpload,
@@ -36,6 +38,7 @@ import {
   OPENAI_ASPECTS,
   OPENAI_QUALITIES,
   PROVIDER_NAME,
+  googleTierFor,
   providerOf,
 } from "@/lib/providers";
 import { hint } from "./styles";
@@ -180,8 +183,10 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
 
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [adjust, setAdjust] = useState<Adjustments>(NEUTRAL_ADJUSTMENTS);
-  const [panel, setPanel] = useState<Panel>(null);
+  // AI Edit is the tool the app is for, so every photo opens with it ready.
+  const [panel, setPanel] = useState<Panel>("ai");
   const [transformOpen, setTransformOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false); // the Save menu: current image / side by side
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
   const [cropAspect, setCropAspect] = useState<number | null>(null); // pixel w/h; null = free
   // Which way a ratio button works: trim the photo down to it, or grow past the
@@ -217,6 +222,12 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
   // AI settings live in the workspace, shared by every tab. Read here under
   // the names the rest of the editor grew up with.
   const { model: aiModel, aspect: aiAspect, size: aiSize, count: aiCount } = ai;
+  // For Google, no resolution picked means "Match photo": the tier nearest the
+  // photo's own size, so the result comes back about as large as it went in.
+  const sizeFor = (w: number, h: number) => (providerOf(aiModel) === "google" && !aiSize ? googleTierFor(w, h) : aiSize);
+  // What that comes to for the photo on screen, for the labels.
+  const photoTier = img ? googleTierFor(img.naturalWidth, img.naturalHeight) : null;
+  const effectiveSize = img ? sizeFor(img.naturalWidth, img.naturalHeight) : aiSize;
   const provider = providerOf(aiModel);
   // Aspect and size mean different things to the two providers (a ratio and a
   // resolution tier for Google, a fixed size and a quality tier for OpenAI),
@@ -268,7 +279,15 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
   // selected candidate, so every measurement below - sizing, framing, the
   // status bar - reports the picture in front of you rather than the committed
   // one behind it.
-  const shown = (candidates && pick > 0 ? candidates[pick - 1].url : null) ?? current;
+  //
+  // Holding Tab peeks at the original (the first state in the history) from
+  // anywhere - mid-history or while judging versions - and letting go puts
+  // back whatever was there. Nothing is committed or moved by it.
+  const [peek, setPeek] = useState(false);
+  const shown =
+    (peek && history.length ? history[0] : null) ??
+    (candidates && pick > 0 ? candidates[pick - 1].url : null) ??
+    current;
 
   useEffect(() => {
     if (!shown) return;
@@ -420,7 +439,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
       setSavedUrl(url); // freshly opened = clean
       setSourceName(file.name || null);
       setLastSave(null);
-      setPanel("adjust");
+      setPanel("ai"); // every photo opens with AI Edit ready (it used to open Adjustments)
       if (scaledFrom) {
         setNotice(
           `${scaledFrom.w} × ${scaledFrom.h} px is past what this browser can hold on a canvas - ` +
@@ -605,9 +624,10 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         // what they leave of the budget (never less than half of it).
         const sending = refsRef.current;
         const refBytes = sending.reduce((sum, r) => sum + r.blob.size, 0);
+        const size = sizeFor(flat.naturalWidth, flat.naturalHeight);
         const { blob, width, height } = await encodeForUpload(
           flat,
-          AI_MAX_EDGE[aiSize] ?? AI_MAX_EDGE[""],
+          AI_MAX_EDGE[size] ?? AI_MAX_EDGE[""],
           Math.max(AI_MAX_UPLOAD_BYTES / 2, AI_MAX_UPLOAD_BYTES - refBytes),
           margins ? EMPTY_FILL : undefined
         );
@@ -634,7 +654,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           if (aiModel) form.append("model", aiModel);
           form.append("provider", provider);
           if (aspect) form.append("aspectRatio", aspect);
-          if (aiSize) form.append("imageSize", aiSize);
+          if (size) form.append("imageSize", size);
 
           const res = await fetch("/api/ai-edit", { method: "POST", body: form });
           if (!res.ok) throw new Error(await errorFromResponse(res));
@@ -743,6 +763,51 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not export the image.");
       return false;
+    }
+  }, [choosing, flatten, sourceName]);
+
+  /**
+   * One image with the original on the left and the latest version on the
+   * right, for showing someone what changed. Both are drawn at the same
+   * height, edge to edge with no gap, and the pair is scaled to the pixel
+   * count of the latest image alone, so the file is about the size of one
+   * photo rather than two. It is an extra file: the photo's own saved state
+   * is untouched.
+   */
+  const saveSideBySide = useCallback(async () => {
+    if (choosing) return;
+    const first = historyRef.current[0];
+    if (!first) return;
+    try {
+      const latest = await flatten();
+      const original = await loadImage(first);
+      const h = Math.max(original.naturalHeight, latest.naturalHeight);
+      const wA = (original.naturalWidth * h) / original.naturalHeight;
+      const wB = (latest.naturalWidth * h) / latest.naturalHeight;
+      // Same pixel count as the latest image: area scales with the square.
+      const oneImage = latest.naturalWidth * latest.naturalHeight;
+      const s = Math.min(1, Math.sqrt(oneImage / ((wA + wB) * h)), canvasFitScale(wA + wB, h));
+      const left = Math.round(wA * s);
+      const canvas = document.createElement("canvas");
+      canvas.width = left + Math.round(wB * s);
+      canvas.height = Math.round(h * s);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Could not draw the side-by-side image.");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(original, 0, 0, left, canvas.height);
+      ctx.drawImage(latest, left, 0, canvas.width - left, canvas.height);
+      const url = await canvasToUrl(canvas);
+      // A fallback download reads the URL after this returns, so it is freed later.
+      window.setTimeout(() => revoke(url), 60_000);
+      const result = await saveImageAs(url, exportName(sourceName, "png", "side-by-side"), "image/png");
+      if (!result) return; // the Save dialog was closed; nothing was written
+      setNotice(
+        result.method === "picker"
+          ? `Saved the side-by-side as ${result.name}, in the folder you picked.`
+          : `Saved the side-by-side as ${result.name} in this browser's Downloads folder (Ctrl+J opens it).`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the side-by-side image.");
     }
   }, [choosing, flatten, sourceName]);
 
@@ -887,6 +952,13 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
       t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
     const down = (e: KeyboardEvent) => {
       if (!activeRef.current) return;
+      // Tab held = the original, always: before the picker and every other
+      // shortcut, and even from a text field, so it never moves focus.
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) setPeek(true);
+        return;
+      }
       // Judging results takes the keyboard over: the same ← / → that walk the
       // history walk the versions, and nothing else should reach the image
       // while there is an unanswered question on screen.
@@ -897,9 +969,19 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
       }
       if (c && !e.ctrlKey && !e.metaKey && !e.altKey && !isTyping(e.target)) {
         const k = e.key;
-        if (k === "ArrowLeft" || k === "ArrowRight") {
+        // A / D are the left-hand ← / →, here as everywhere else.
+        const back = k === "ArrowLeft" || k === "a" || k === "A";
+        const fwd = k === "ArrowRight" || k === "d" || k === "D";
+        if (back || fwd) {
           e.preventDefault();
-          setPick((p) => Math.min(c.n, Math.max(0, p + (k === "ArrowRight" ? 1 : -1))));
+          setPick((p) => Math.min(c.n, Math.max(0, p + (fwd ? 1 : -1))));
+          return;
+        }
+        // § (the key left of 1 on a Swedish keyboard; ` elsewhere) or 0 is the
+        // original, 1..n the versions, in the order the strip shows them.
+        if (k === "§" || e.code === "Backquote") {
+          e.preventDefault();
+          setPick(0);
           return;
         }
         if (/^[0-9]$/.test(k)) {
@@ -939,27 +1021,41 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         // single-key tool / panel shortcuts
         const k = e.key.toLowerCase();
         const handled =
-          ["c", "a", "v", "escape", "i", "t", "f", "r", "arrowleft", "arrowright"].includes(k) ||
+          ["c", "a", "d", "e", "v", "escape", "i", "t", "f", "r", "arrowleft", "arrowright"].includes(k) ||
           (e.key === "Enter" && panelRef.current === "crop");
         if (handled) e.preventDefault(); // don't let the key type into a field it may focus
-        // ← / → walk the versions. The same step as the History arrows, so the
-        // counter in the sidebar is the readout for both.
-        if (k === "arrowleft") stepBack();
-        else if (k === "arrowright") stepForward();
+        // ← / → (or A / D, for the left hand) walk the versions. The same step
+        // as the History arrows, so the counter in the sidebar is the readout
+        // for both.
+        if (k === "arrowleft" || k === "a") stepBack();
+        else if (k === "arrowright" || k === "d") stepForward();
         else if (k === "c") setPanel((p) => (p === "crop" ? null : "crop"));
-        else if (k === "a") setPanel((p) => (p === "ai" ? null : "ai"));
-        else if (k === "i") setPanel((p) => (p === "adjust" ? null : "adjust"));
+        else if (k === "e") setPanel((p) => (p === "ai" ? null : "ai")); // E for Edit; A is history
+        // I (Adjustments) is gone with its sidebar entry.
         else if (k === "t") setTransformOpen((v) => !v);
         else if (k === "v" || k === "escape") {
           setPanel(null);
           setTransformOpen(false);
+          setSaveOpen(false);
         } else if (k === "f") toggleFullscreen();
         else if (k === "r") fitRef.current();
         else if (e.key === "Enter" && panelRef.current === "crop") applyCropRef.current();
       }
     };
+    // Letting go of Tab, or the window losing focus while it is held (the
+    // keyup then never arrives), ends the peek.
+    const up = (e: KeyboardEvent) => {
+      if (e.key === "Tab") setPeek(false);
+    };
+    const blur = () => setPeek(false);
     window.addEventListener("keydown", down);
-    return () => window.removeEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+    };
   }, [toggleLast, stepBack, stepForward]);
 
   // Pasting an image while the AI bar is up adds it as a reference. Text still
@@ -1034,7 +1130,16 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           void applyTransform(r, fh, fv);
         }}
         onOpen={onOpen}
-        onSave={doDownload}
+        saveOpen={saveOpen}
+        onSaveOpen={(open) => setSaveOpen((v) => (open === undefined ? !v : open))}
+        onSave={() => {
+          setSaveOpen(false);
+          void doDownload();
+        }}
+        onSaveSideBySide={() => {
+          setSaveOpen(false);
+          void saveSideBySide();
+        }}
         dirty={dirty}
         canPick={canPick}
         lastSave={lastSave}
@@ -1090,7 +1195,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   top: imgBox.top,
                   width: imgBox.width,
                   height: imgBox.height,
-                  filter,
+                  filter: peek ? "none" : filter, // the original, without a live adjustment over it
                   imageRendering: view.zoom > 3 ? "pixelated" : "auto",
                   boxShadow: "0 0 0 1px rgba(255,255,255,0.08), 0 12px 40px rgba(0,0,0,0.5)",
                 }}
@@ -1110,7 +1215,10 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           {/* Messages float over the stage rather than hiding in the panel,
               which can be closed - an error there could go unseen entirely. */}
           <div style={toastWrap}>
-            {compareFrom !== null && (
+            {peek && history.length > 0 && (
+              <div style={compareBadge}>Showing the original - let go of Tab to return</div>
+            )}
+            {!peek && compareFrom !== null && (
               <button onClick={endCompare} style={compareBadge} title="Back to where you were">
                 Comparing · showing step {index + 1},{" "}
                 {(current && labelsRef.current.get(current)) || "an earlier step"} — click to return to step{" "}
@@ -1226,11 +1334,22 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                 <textarea
                   ref={aiInputRef}
                   rows={1}
-                  placeholder="Describe an edit, or paste images to use as references… (Ctrl+Enter to run)"
+                  placeholder="Describe an edit, or paste images to use as references… (Enter to run, Ctrl+Enter for a new line)"
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    // Enter runs; Ctrl+Enter (or Shift+Enter) starts a new line.
+                    // A textarea ignores Ctrl+Enter, so that line break is
+                    // inserted here by hand, at the caret.
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      const t = e.currentTarget;
+                      const at = t.selectionStart;
+                      const next = t.value.slice(0, at) + "\n" + t.value.slice(t.selectionEnd);
+                      setAiPrompt(next);
+                      requestAnimationFrame(() => t.setSelectionRange(at + 1, at + 1));
+                    } else if (!e.shiftKey) {
                       e.preventDefault();
                       void runAI();
                     }
@@ -1243,7 +1362,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   onClick={() => void runAI()}
                   disabled={aiBusy || !aiPrompt.trim()}
                   style={{ height: 40 }}
-                  title="Ctrl+Enter"
+                  title="Enter"
                 >
                   {aiBusy ? "…" : "Generate"}
                 </button>
@@ -1328,21 +1447,8 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   {aiCount === 1 ? "applied straight away" : "you pick one afterwards"}
                 </span>
                 <span style={{ ...hint, fontSize: 11, marginLeft: "auto" }}>
-                  {lastUpload ? `Sent ${lastUpload}` : `Sends a copy at up to ${AI_MAX_EDGE[aiSize] ?? AI_MAX_EDGE[""]} px`}
+                  {lastUpload ? `Sent ${lastUpload}` : `Sends a copy at up to ${AI_MAX_EDGE[effectiveSize] ?? AI_MAX_EDGE[""]} px`}
                 </span>
-              </div>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8, alignItems: "center" }}>
-                {["Remove background", "Black & white film", "Enhance & sharpen", "Golden-hour light"].map((p) => (
-                  <button
-                    key={p}
-                    style={{ fontSize: 11, padding: "4px 8px" }}
-                    onClick={() => setAiPrompt(p)}
-                    disabled={aiBusy}
-                  >
-                    {p}
-                  </button>
-                ))}
               </div>
             </div>
           )}
@@ -1357,12 +1463,12 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   {candidates.length} versions came back - pick the one you want
                 </span>
                 <span style={{ ...hint, fontSize: 11, marginLeft: "auto" }}>
-                  ← → to step, Enter to keep, Esc to discard
+                  § original, 1-{candidates.length} versions, ← → or A D to step, Enter to keep, Esc to discard
                 </span>
               </div>
 
               <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
-                {[{ url: current, name: "Original" }, ...candidates.map((c, i) => ({ url: c.url, name: `${i + 1}` }))].map(
+                {[{ url: current, name: "§ Original" }, ...candidates.map((c, i) => ({ url: c.url, name: `${i + 1}` }))].map(
                   (t, i) => (
                     <button
                       key={t.url ?? i}
@@ -1594,20 +1700,20 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                   </Field>
                   <Field
                     label="Resolution"
-                    hint={`Also sets how large a copy is uploaded: up to ${AI_MAX_EDGE[aiSize] ?? AI_MAX_EDGE[""]} px on the long edge.`}
+                    hint={`Match photo picks the tier nearest the photo's own size. Also sets how large a copy is uploaded: up to ${AI_MAX_EDGE[effectiveSize] ?? AI_MAX_EDGE[""]} px on the long edge.`}
                   >
                     <Select
                       value={aiSize}
                       onChange={setAiSize}
                       options={[
-                        { value: "", label: "Model default" },
+                        { value: "", label: photoTier ? `Match photo (${photoTier})` : "Match photo" },
                         ...GOOGLE_SIZES.map((s) => ({ value: s, label: s })),
                       ]}
                     />
                   </Field>
                 </>
               )}
-              <p style={hint}>Type the edit in the bar over the photo, then Ctrl+Enter.</p>
+              <p style={hint}>Type the edit in the bar over the photo, then press Enter.</p>
               {emptyArea && (
                 <p style={{ ...hint, color: "var(--text)" }}>
                   This photo has empty space around it. Use <strong>Fill empty space</strong> in the bar over the
@@ -1726,7 +1832,10 @@ function Sidebar(props: {
   onTransformToggle: () => void;
   onTransform: (rotate: number, flipH?: boolean, flipV?: boolean) => void;
   onOpen: () => void;
+  saveOpen: boolean;
+  onSaveOpen: (open?: boolean) => void; // no argument = toggle
   onSave: () => void;
+  onSaveSideBySide: () => void;
   dirty: boolean;
   canPick: boolean;
   lastSave: { method: "picker" | "download"; name: string } | null;
@@ -1747,6 +1856,35 @@ function Sidebar(props: {
     const r = transformRef.current?.getBoundingClientRect();
     if (r) setPopupAt({ left: r.right + 8, top: r.top - 6 });
   }, [props.transformOpen]);
+  const saveRef = useRef<HTMLDivElement>(null);
+  const [saveAt, setSaveAt] = useState<{ left: number; top: number } | null>(null);
+  useEffect(() => {
+    if (!props.saveOpen) return setSaveAt(null);
+    const r = saveRef.current?.getBoundingClientRect();
+    if (r) setSaveAt({ left: r.right + 8, top: r.top - 6 });
+  }, [props.saveOpen]);
+  // The Save menu opens on hover as well as on click. Leaving closes it after a
+  // short grace, so the pointer can cross the gap to the menu; the menu is a
+  // DOM child of the wrapper, so moving onto it counts as still inside.
+  const saveLeave = useRef<number | undefined>(undefined);
+  const { saveOpen, onSaveOpen } = props;
+  const hoverSave = (inside: boolean) => {
+    window.clearTimeout(saveLeave.current);
+    if (props.choosing || !props.hasImage) return;
+    if (inside) onSaveOpen(true);
+    else saveLeave.current = window.setTimeout(() => onSaveOpen(false), 250);
+  };
+  // A click anywhere else closes it (there is no catcher layer, which would
+  // keep the pointer "inside" and the menu open forever).
+  useEffect(() => {
+    if (!saveOpen) return;
+    const away = (e: MouseEvent) => {
+      if (!saveRef.current?.contains(e.target as Node)) onSaveOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [saveOpen, onSaveOpen]);
+  useEffect(() => () => window.clearTimeout(saveLeave.current), []);
 
   return (
     <nav style={sidebar}>
@@ -1756,14 +1894,34 @@ function Sidebar(props: {
 
       <GroupLabel>File</GroupLabel>
       <Entry icon="open" label="Open" keyHint="Ctrl+O" onClick={props.onOpen} disabled={props.choosing} />
-      <Entry
-        icon="save"
-        label={props.canPick ? "Save as…" : "Save"}
-        keyHint="Ctrl+S"
-        onClick={props.onSave}
-        dot={props.dirty}
-        disabled={!props.hasImage || props.choosing}
-      />
+      <div ref={saveRef} onMouseEnter={() => hoverSave(true)} onMouseLeave={() => hoverSave(false)}>
+        <Entry
+          icon="save"
+          label={props.canPick ? "Save as…" : "Save"}
+          keyHint="Ctrl+S"
+          kind="popup"
+          active={props.saveOpen}
+          onClick={() => props.onSaveOpen(true)} // hover already opened it; a click must not close it
+          dot={props.dirty}
+          disabled={!props.hasImage || props.choosing}
+        />
+        {props.saveOpen && saveAt && (
+          <>
+            <div style={{ ...popup, left: saveAt.left, top: saveAt.top }}>
+              <Tip tip={TIPS.saveCurrent}>
+                <button style={{ width: "100%", textAlign: "left" }} onClick={props.onSave}>
+                  Current image
+                </button>
+              </Tip>
+              <Tip tip={TIPS.saveSideBySide}>
+                <button style={{ width: "100%", textAlign: "left" }} onClick={props.onSaveSideBySide}>
+                  Side by side
+                </button>
+              </Tip>
+            </div>
+          </>
+        )}
+      </div>
       {/* Where the file goes, said before and after the fact - the commonest
           way to lose an edited photo is never being told where it landed. */}
       <div style={saveWhere}>
@@ -1819,19 +1977,10 @@ function Sidebar(props: {
         )}
       </div>
       <Entry
-        icon="adjust"
-        label="Adjustments"
-        disabled={!props.hasImage || props.choosing}
-        keyHint="I"
-        kind="panel"
-        active={props.panel === "adjust"}
-        onClick={() => props.onPanel("adjust")}
-      />
-      <Entry
         icon="ai"
         label="AI Edit"
         disabled={!props.hasImage || props.choosing}
-        keyHint="A"
+        keyHint="E"
         kind="panel"
         active={props.panel === "ai"}
         onClick={() => props.onPanel("ai")}
@@ -1840,8 +1989,6 @@ function Sidebar(props: {
       <GroupLabel>View</GroupLabel>
       <Entry icon="zoomIn" label="Zoom in" onClick={props.onZoomIn} disabled={!props.hasImage} />
       <Entry icon="zoomOut" label="Zoom out" onClick={props.onZoomOut} disabled={!props.hasImage} />
-      <Entry icon="fit" label="Fit to window" keyHint="R" onClick={props.onFit} disabled={!props.hasImage} />
-      <Entry icon="fullscreen" label="Fullscreen" keyHint="F" onClick={props.onFullscreen} disabled={!props.hasImage} />
 
       <p style={{ ...hint, fontSize: 11, padding: "14px 14px 0" }}>Drag to pan · scroll to zoom</p>
 
@@ -1927,11 +2074,17 @@ const TIPS: Record<string, TipText> = {
     body: "Pick a picture from this computer to work on. You can also drag a file straight onto the photo area.",
     keys: "Ctrl+O",
   },
-  save: {
-    title: "Save the photo",
+  // No `save` tip: hovering Save opens its menu, whose items explain themselves.
+  saveCurrent: {
+    title: "Current image",
     body:
-      "Writes the picture exactly as it looks now. Your browser asks which folder to put it in, and the menu then shows the name it was saved under.",
+      "Saves exactly what you see now, with every edit applied. Your browser asks which folder to put it in, and the menu then shows the name it was saved under.",
     keys: "Ctrl+S",
+  },
+  saveSideBySide: {
+    title: "Side by side",
+    body:
+      "Saves one image with the original on the left and the latest version on the right, edge to edge and about the size of one photo, so anyone can compare them.",
   },
   crop: {
     title: "Crop",

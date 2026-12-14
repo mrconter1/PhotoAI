@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 // Fluid Compute allows 300s on every plan; image models can take a while at 4K.
 export const maxDuration = 300;
 
-const DEFAULT_MODEL = process.env.GOOGLE_IMAGE_MODEL || "gemini-3.1-flash-image";
+const DEFAULT_MODEL = process.env.GOOGLE_IMAGE_MODEL || "gemini-nano-banana-3";
 
 // The client compresses to ~3.5 MB before uploading (lib/image.ts), and the
 // platform refuses anything past 4.5 MB before this route runs. This is the

@@ -64,6 +64,11 @@ export default function Workspace() {
   // load available image models once, from every provider with a key. A saved
   // choice that is no longer on the list (key removed, model retired) falls
   // back to the default rather than failing on the first Generate.
+  //
+  // When the server's default changes (a new model becomes the default), every
+  // browser moves to it once, even over a saved choice: otherwise a new default
+  // only ever reaches people who never picked a model. The default last applied
+  // is remembered, so a model picked after that switch is kept as before.
   useEffect(() => {
     fetch("/api/models")
       .then((r) => r.json())
@@ -71,8 +76,16 @@ export default function Workspace() {
         if (Array.isArray(d.models) && d.models.length) {
           const list = d.models as ModelInfo[];
           setModels(list);
+          let newDefault = false;
+          try {
+            if (typeof d.default === "string" && list.some((m) => m.id === d.default)) {
+              newDefault = localStorage.getItem("photoai:default-applied") !== d.default;
+              localStorage.setItem("photoai:default-applied", d.default);
+            }
+          } catch {}
           setAiState((a) => {
-            if (list.some((m) => m.id === a.model)) return a;
+            if (!newDefault && list.some((m) => m.id === a.model)) return a;
+            if (newDefault && a.model === d.default) return a;
             const model = d.default || list[0].id;
             // The fallback may land on the other provider, whose size and
             // aspect settings mean something else - same reset as the picker.

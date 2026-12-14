@@ -3,9 +3,16 @@ import { ModelInfo } from "@/lib/providers";
 
 export const runtime = "nodejs";
 
-const DEFAULT_GOOGLE = "gemini-3.1-flash-image";
+const DEFAULT_GOOGLE = "gemini-nano-banana-3";
 
 // Lists the account's image-capable Gemini models via the ListModels REST API.
+// Most are named gemini-*-image, but not all: Nano Banana 3 is listed as
+// gemini-nano-banana-3, with no "image" in its id. So a model counts as an
+// image model when its id says image or its id or display name says Nano
+// Banana, the name Google gives its whole image family.
+const isImageModel = (id: string, displayName: string) =>
+  /image/i.test(id) || /nano[\s-]?banana/i.test(id) || /nano[\s-]?banana/i.test(displayName);
+
 async function googleModels(apiKey: string): Promise<string[]> {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}&pageSize=200`, {
     cache: "no-store",
@@ -13,10 +20,13 @@ async function googleModels(apiKey: string): Promise<string[]> {
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.message || "Google: failed to list models.");
 
-  type Model = { name: string; supportedGenerationMethods?: string[] };
+  type Model = { name: string; displayName?: string; supportedGenerationMethods?: string[] };
   return (data.models ?? [])
     .filter(
-      (m: Model) => m.name?.includes("image") && (m.supportedGenerationMethods ?? []).includes("generateContent")
+      (m: Model) =>
+        !!m.name &&
+        isImageModel(m.name, m.displayName ?? "") &&
+        (m.supportedGenerationMethods ?? []).includes("generateContent")
     )
     .map((m: Model) => m.name.replace(/^models\//, ""));
 }
