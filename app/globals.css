@@ -64,7 +64,8 @@ input[type="range"] {
 }
 
 textarea,
-input[type="text"] {
+input[type="text"],
+input[type="password"] {
   font-family: inherit;
   background: var(--bg);
   color: var(--text);
