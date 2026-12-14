@@ -1,8 +1,7 @@
 # PhotoAI
 
-A desktop-first photo editor in the browser: crop and adjust locally, then describe a change in plain words and let an image model (Google Gemini or OpenAI gpt-image) redraw the photo.
-
-**Live:** https://photoai-gilt.vercel.app
+A desktop-first photo editor in the browser: crop and adjust locally, then describe a change in plain words and let an image model (Google Gemini or OpenAI gpt-image) redraw the photo. It is a web app you run yourself, locally or as your own
+deployment, with your own API key.
 
 Cropping, rotating and colour adjustments run entirely in the browser on a
 GPU-accelerated canvas, so they are instant and work on full camera files.
@@ -12,15 +11,39 @@ canvas past the photo and have the model fill the new area.
 
 ## Status
 
-Working and deployed, last changed October 2026. There are no automated tests.
+Working, last changed October 2026. There are no automated tests.
 
 ## API keys
 
 The keys are **server-side environment variables** (`GOOGLE_API_KEY` and/or
 `OPENAI_API_KEY`), set by whoever runs or deploys the app. There is no field in
-the app for a visitor to enter a key, and no key ever reaches the browser. On
-the live site AI edits therefore run on the deployment's own key. To use your
-own, run it locally or deploy your own copy (see Setup and Deploy).
+the app for a visitor to enter a key, and no key ever reaches the browser. AI
+edits therefore run on the key of whoever hosts the app: run it locally or
+deploy your own copy (see Setup and Deploy).
+
+Because every AI edit spends the deployment's credit, the AI route has two
+brakes, both set with server-side environment variables:
+
+- **`ACCESS_CODE`** (optional). When set, `/api/ai-edit` only answers requests
+  that carry the same value in an `x-access-code` header, and answers 401
+  otherwise. The app then shows an **Access code** field under AI Settings and
+  keeps what you type in the browser's localStorage. Use letters, digits and
+  dashes. When it is not set, no code is asked for, which is what you want
+  when running locally.
+- **A per-address rate limit**: 20 AI requests per 10 minutes per IP address by
+  default, answered with 429 after that. Each version of an edit is one
+  request, so a run of 4 versions counts as 4. Change it with `RATE_LIMIT_MAX`
+  and `RATE_LIMIT_WINDOW_SECONDS`; `RATE_LIMIT_MAX=0` turns it off.
+
+The rate limit is kept in the server process's memory. On a serverless host
+each instance counts on its own and forgets when it is recycled, so the limit
+is a brake on casual overuse, not a guarantee. The real guard against a large
+bill is a spend cap set at the provider (Google AI Studio / Google Cloud
+billing, OpenAI usage limits), and a public deployment should have both that
+and an `ACCESS_CODE`.
+
+The route also refuses a request body over 4.5 MB, more than 3 reference
+images, and returns one image per request.
 
 ## Features
 
@@ -128,9 +151,10 @@ version count you pick are remembered in the browser.
 
 ## Deploy
 
-Deployed on Vercel. `GOOGLE_API_KEY` and/or `OPENAI_API_KEY` (and optionally
+Built to deploy on Vercel. `GOOGLE_API_KEY` and/or `OPENAI_API_KEY` (and optionally
 `GOOGLE_IMAGE_MODEL`) must be set as project environment variables, never in
-the client bundle.
+the client bundle. For a public deployment also set `ACCESS_CODE` (see API
+keys) and redeploy.
 
 ```bash
 vercel link
