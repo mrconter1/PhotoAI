@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { GOOGLE_SIZES, MAX_REFERENCES, Provider, openaiQuality, openaiSize, providerOf } from "@/lib/providers";
+import { accessCodeOk, rateLimited } from "@/lib/guard";
 
 // Node runtime: keeps the API keys server-side and handles larger payloads.
 export const runtime = "nodejs";
@@ -13,6 +14,9 @@ const DEFAULT_MODEL = process.env.GOOGLE_IMAGE_MODEL || "gemini-nano-banana-3";
 // platform refuses anything past 4.5 MB before this route runs. This is the
 // backstop for whatever slips between the two.
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+// The whole request body, multipart envelope included. Checked from the
+// Content-Length header so an oversized body is refused before it is read.
+const MAX_BODY_BYTES = 4.5 * 1024 * 1024;
 
 const ACCEPTED = ["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"];
 
@@ -163,6 +167,25 @@ async function editWithOpenAI(apiKey: string, e: Edit) {
 }
 
 export async function POST(req: NextRequest) {
+  // Both brakes come before anything is read or sent to a paid model. The
+  // limit is counted first, so wrong guesses at the code use it up as well.
+  const wait = rateLimited(req);
+  if (wait !== null) {
+    return NextResponse.json(
+      { error: `Too many AI edits from this address. Try again in ${Math.ceil(wait / 60)} min.` },
+      { status: 429, headers: { "Retry-After": String(wait) } }
+    );
+  }
+  if (!accessCodeOk(req)) {
+    return NextResponse.json(
+      { error: "This site needs an access code for AI edits. Enter it under AI Settings.", accessCodeRequired: true },
+      { status: 401 }
+    );
+  }
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    return fail("The upload was too large. Pick a lower resolution in AI Settings.", 413);
+  }
+
   // multipart/form-data, so the image travels as raw bytes. Base64 in JSON
   // inflates every upload by a third and makes large photos needlessly slow.
   const contentType = req.headers.get("content-type") || "";

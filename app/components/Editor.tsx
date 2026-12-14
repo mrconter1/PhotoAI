@@ -151,6 +151,12 @@ type EditorProps = {
   models: ModelInfo[];
   ai: AiSettings;
   setAi: (patch: Partial<AiSettings>) => void;
+  /** The server asks for an access code before it runs an AI edit. */
+  codeRequired: boolean;
+  accessCode: string;
+  setAccessCode: (code: string) => void;
+  /** An AI edit was refused for lack of a valid code, so the field has to show. */
+  onCodeRequired: () => void;
   /** Files are being dragged over the window, so the AI bar offers itself as a drop target. */
   dragging: boolean;
   ref?: React.Ref<EditorHandle>;
@@ -161,7 +167,21 @@ type EditorProps = {
  * tab and keeps them all mounted, so switching tabs costs nothing and every
  * tab keeps its history, zoom and open panel.
  */
-export default function Editor({ active, file, onOpen, onStatus, models, ai, setAi, dragging, ref }: EditorProps) {
+export default function Editor({
+  active,
+  file,
+  onOpen,
+  onStatus,
+  models,
+  ai,
+  setAi,
+  codeRequired,
+  accessCode,
+  setAccessCode,
+  onCodeRequired,
+  dragging,
+  ref,
+}: EditorProps) {
   // history of baked PNG object URLs (blob:); index = current state
   const [history, setHistory] = useState<string[]>([]);
   const [index, setIndex] = useState(-1);
@@ -656,7 +676,17 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           if (aspect) form.append("aspectRatio", aspect);
           if (size) form.append("imageSize", size);
 
-          const res = await fetch("/api/ai-edit", { method: "POST", body: form });
+          const code = accessCode.trim();
+          const res = await fetch("/api/ai-edit", {
+            method: "POST",
+            body: form,
+            ...(code ? { headers: { "x-access-code": code } } : {}),
+          });
+          if (res.status === 401) {
+            // Missing or wrong code: show the field and open the panel it is in.
+            onCodeRequired();
+            setPanel("ai");
+          }
           if (!res.ok) throw new Error(await errorFromResponse(res));
           const out = await res.blob();
           if (out.size === 0) throw new Error("The model returned an empty image.");
@@ -693,7 +723,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
         setAiBusy(false);
       }
     },
-    [img, aiPrompt, aiModel, provider, aiAspect, aiSize, aiCount, flatten, pushState]
+    [img, aiPrompt, aiModel, provider, aiAspect, aiSize, aiCount, accessCode, onCodeRequired, flatten, pushState]
   );
 
   /** Take the selected version (or keep the original) and let the rest go. */
@@ -1712,6 +1742,18 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
                     />
                   </Field>
                 </>
+              )}
+              {codeRequired && (
+                <Field label="Access code" hint="This site asks for a code before it runs an AI edit. It is kept in this browser.">
+                  <input
+                    type="password"
+                    value={accessCode}
+                    onChange={(e) => setAccessCode(e.target.value)}
+                    placeholder="Access code"
+                    autoComplete="off"
+                    aria-label="Access code"
+                  />
+                </Field>
               )}
               <p style={hint}>Type the edit in the bar over the photo, then press Enter.</p>
               {emptyArea && (

@@ -1,8 +1,49 @@
 # PhotoAI
 
-A fast, desktop-first photo editor with AI edits. Crop and adjust locally on
-GPU-accelerated canvas, then send the image to Google's image model for
-generative edits and compare before/after.
+A desktop-first photo editor in the browser: crop locally, then describe a change in plain words and let an image model (Google Gemini or OpenAI gpt-image) redraw the photo. It is a web app you run yourself, locally or as your own
+deployment, with your own API key.
+
+Cropping and rotating run entirely in the browser on a
+GPU-accelerated canvas, so they are instant and work on full camera files.
+AI edits go through one small server route. You can ask for several versions,
+compare them against the original, attach reference images, and grow the
+canvas past the photo and have the model fill the new area.
+
+## Status
+
+Working, last changed December 2026. There are no automated tests.
+
+## API keys
+
+The keys are **server-side environment variables** (`GOOGLE_API_KEY` and/or
+`OPENAI_API_KEY`), set by whoever runs or deploys the app. There is no field in
+the app for a visitor to enter a key, and no key ever reaches the browser. AI
+edits therefore run on the key of whoever hosts the app: run it locally or
+deploy your own copy (see Setup and Deploy).
+
+Because every AI edit spends the deployment's credit, the AI route has two
+brakes, both set with server-side environment variables:
+
+- **`ACCESS_CODE`** (optional). When set, `/api/ai-edit` only answers requests
+  that carry the same value in an `x-access-code` header, and answers 401
+  otherwise. The app then shows an **Access code** field under AI Settings and
+  keeps what you type in the browser's localStorage. Use letters, digits and
+  dashes. When it is not set, no code is asked for, which is what you want
+  when running locally.
+- **A per-address rate limit**: 20 AI requests per 10 minutes per IP address by
+  default, answered with 429 after that. Each version of an edit is one
+  request, so a run of 4 versions counts as 4. Change it with `RATE_LIMIT_MAX`
+  and `RATE_LIMIT_WINDOW_SECONDS`; `RATE_LIMIT_MAX=0` turns it off.
+
+The rate limit is kept in the server process's memory. On a serverless host
+each instance counts on its own and forgets when it is recycled, so the limit
+is a brake on casual overuse, not a guarantee. The real guard against a large
+bill is a spend cap set at the provider (Google AI Studio / Google Cloud
+billing, OpenAI usage limits), and a public deployment should have both that
+and an `ACCESS_CODE`.
+
+The route also refuses a request body over 4.5 MB, more than 3 reference
+images, and returns one image per request.
 
 ## Features
 
@@ -11,29 +52,30 @@ generative edits and compare before/after.
 - **Tabs** - each keeps its own history, zoom and open panel. Click to switch
   (Alt+1..9 too), middle-click or × to close. A tab with unsaved edits asks
   before it closes: save, discard, or cancel.
-- **Transform** — rotate 90°, flip horizontal/vertical
-- **Crop in or out** — rule-of-thirds crop with corner handles, ratio presets,
+- **Transform** - rotate 90°, flip horizontal/vertical
+- **Crop in or out** - rule-of-thirds crop with corner handles, ratio presets,
   and +10/25/50% buttons that grow the canvas past the photo. The added area is
   empty, and is what the AI fills.
-- **AI Edit** (E, open by default) — describe a change; the photo is sent to an image model (Google
+- **AI Edit** (E, open by default) - describe a change; the photo is sent to an image model (Google
   Gemini or OpenAI gpt-image, whichever you pick) and returned as a new layer
 - **Reference images** - paste (Ctrl+V), drop on the AI bar, or pick with +
   up to three extra images to send beside the photo ("put this logo on the
   shirt"). They stay attached across runs until removed, and share the
   photo's upload budget at 1024 px each.
-- **Rerun / Restore** — after a run, Rerun sends the same prompt again (the
+- **Rerun / Restore** - after a run, Rerun sends the same prompt again (the
   model is not deterministic) and Restore puts it back in the box to change
-- **Versions** — ask for 1 to 4 results per run. One is applied straight away;
+- **Versions** - ask for 1 to 4 results per run. One is applied straight away;
   several are held out of the history until you pick, with a thumbnail strip of
   the original plus each result (§ for the original, 1-4 for a version, ← / → or A / D to step, Enter to keep, Esc to discard).
   **Save all** writes every version into a folder you pick (`<name>-variant-1.png`
   and so on, never overwriting a file already there) and leaves the choice open
-- **Fill empty space** — one-click outpaint of the area a crop-out added. The
+- **Fill empty space** - one-click outpaint of the area a crop-out added. The
   empty band is painted flat grey for the upload and described to the model by
   side and width, and the request asks for the padded canvas's own aspect ratio.
-- **Compare** — hold Tab to see the original from anywhere (mid-history or while picking versions), let go to return; or hold the original or the previous step up against where you are
-- **History** — ← / → or A / D step through every state (also Ctrl+Z / Ctrl+Y)
-- **Save** — a real Save As dialog where the browser supports one, so the folder
+- **Compare** - hold Tab to see the original from anywhere (mid-history or while picking versions), let go to return; or hold the original or the previous step up against where you are
+- **History** - ← / → or A / D step through every state. Ctrl+Z flips between the current
+  and the previous state, Ctrl+Shift+Z walks further back, Ctrl+Y steps forward.
+- **Save** - a real Save As dialog where the browser supports one, so the folder
   is chosen rather than guessed; otherwise Downloads, and the app says so.
   The Save menu offers **Current image** (what you see, also Ctrl+S) and
   **Side by side** (the original left, the latest version right, edge to
@@ -53,6 +95,19 @@ generative edits and compare before/after.
 - Live adjustments use CSS `filter` (GPU) for smooth interaction; committing an
   edit bakes it into a fresh PNG via canvas (`lib/image.ts`) and pushes it onto
   the history stack.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `app/components/Workspace.tsx` | tabs, file picker, drop zone, shared AI settings |
+| `app/components/Editor.tsx` | one tab: tools, history, AI bar, versions, compare |
+| `app/components/CropOverlay.tsx` | the crop frame and its handles |
+| `lib/image.ts` | canvas work: baking edits, downscaling, upload compression, saving |
+| `lib/providers.ts` | what client and server share about the two providers |
+| `app/api/ai-edit/route.ts` | server route that sends the edit to Google or OpenAI |
+| `app/api/models/route.ts` | server route that lists the image models the keys can reach |
+| `vercel.json` | function duration and memory for the AI route |
 
 ## Large photos
 
@@ -99,9 +154,10 @@ version count you pick are remembered in the browser.
 
 ## Deploy
 
-Deployed on Vercel. `GOOGLE_API_KEY` and/or `OPENAI_API_KEY` (and optionally
-`GOOGLE_IMAGE_MODEL`) must be set as project environment variables — never in
-the client bundle.
+Built to deploy on Vercel. `GOOGLE_API_KEY` and/or `OPENAI_API_KEY` (and optionally
+`GOOGLE_IMAGE_MODEL`) must be set as project environment variables, never in
+the client bundle. For a public deployment also set `ACCESS_CODE` (see API
+keys) and redeploy.
 
 ```bash
 vercel link
