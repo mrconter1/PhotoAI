@@ -112,3 +112,30 @@ select:focus {
     transform: rotate(360deg);
   }
 }
+
+/* AI prompt bar: see-through while the mouse is elsewhere, so the photo
+   behind it shows; solid again on hover. */
+.ai-bar {
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+.ai-bar:hover {
+  opacity: 1;
+}
+/* In fullscreen the bar takes less height. */
+:fullscreen .ai-bar {
+  padding: 6px 8px !important;
+  bottom: 8px !important;
+}
+:fullscreen .ai-bar textarea {
+  min-height: 30px !important;
+  max-height: 60px !important;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+:fullscreen .ai-bar button {
+  height: 30px !important;
+}
+:fullscreen .ai-bar button[aria-label="Add reference image"] {
+  width: 30px !important;
+}

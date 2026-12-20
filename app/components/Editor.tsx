@@ -1240,6 +1240,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
           {/* floating AI prompt bar, below the image */}
           {panel === "ai" && !choosing && (
             <div
+              className="ai-bar"
               style={{
                 ...aiBar,
                 // Lifted over the workspace's drop overlay while files are in
