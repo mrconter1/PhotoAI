@@ -1458,7 +1458,7 @@ export default function Editor({ active, file, onOpen, onStatus, models, ai, set
               answer, and lives outside the panel check so closing the panel
               cannot orphan four unjudged results. */}
           {candidates && (
-            <div style={aiBar} onPointerDown={(e) => e.stopPropagation()}>
+            <div className="ai-bar" style={aiBar} onPointerDown={(e) => e.stopPropagation()}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
                 <span style={{ fontSize: 13, fontWeight: 600 }}>
                   {candidates.length} versions came back - pick the one you want
