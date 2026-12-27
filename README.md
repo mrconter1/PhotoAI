@@ -58,6 +58,8 @@ images, and returns one image per request.
   empty, and is what the AI fills.
 - **AI Edit** (E, open by default) - describe a change; the photo is sent to an image model (Google
   Gemini or OpenAI gpt-image, whichever you pick) and returned as a new layer
+- **AI settings** - the cogwheel on the AI bar opens model, aspect ratio and
+  resolution in a popup, so the photo keeps the full width of the window
 - **Reference images** - paste (Ctrl+V), drop on the AI bar, or pick with +
   up to three extra images to send beside the photo ("put this logo on the
   shirt"). They stay attached across runs until removed, and share the
