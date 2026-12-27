@@ -120,6 +120,14 @@ explicitly rather than left to chance:
   is ~30 MB as a PNG blob plus another ~40 MB again as base64, and the old
   data-URL history could exhaust the tab after a few edits. Blobs live outside
   the JS heap, and every URL that leaves the history is revoked.
+- **The stage draws a small copy.** Panning, zooming and stepping between
+  versions use a preview of at most 2048 px, drawn on one canvas the size of
+  the stage (`PhotoCanvas`). Full resolution is decoded only when the zoom
+  needs it, and photos are decoded in a worker so the page does not stall.
+- **Decoded photos are kept, within a limit** (`lib/bitmaps.ts`): the 16 latest
+  previews and about 70 megapixels of full resolution, or 8 and 20 on a computer
+  that reports 4 GB of memory or less. The steps on either side, the original
+  and all waiting AI versions are decoded ahead of time.
 - **History is capped** at 40 states for the same reason.
 - **Oversized photos are downscaled once, on open.** A 2D canvas tops out around
   16384 px per side and returns a *blank* frame past its area limit instead of

@@ -29,7 +29,9 @@ import {
   saveImagesToFolder,
   scaleCrop,
 } from "@/lib/image";
+import { loadPhoto, photoUrl } from "@/lib/bitmaps";
 import CropOverlay from "./CropOverlay";
+import PhotoCanvas, { Thumb } from "./PhotoCanvas";
 import {
   GOOGLE_ASPECTS,
   GOOGLE_SIZES,
@@ -207,9 +209,9 @@ export default function Editor({
   const [adjust, setAdjust] = useState<Adjustments>(NEUTRAL_ADJUSTMENTS);
   // AI Edit is the tool the app is for, so every photo opens with it ready.
   const [panel, setPanel] = useState<Panel>("ai");
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false); // the cogwheel popup on the AI bar
   const [transformOpen, setTransformOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false); // the Save menu: current image / side by side
-  const [aiSettingsOpen, setAiSettingsOpen] = useState(false); // the cogwheel popup on the AI bar
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
   const [cropAspect, setCropAspect] = useState<number | null>(null); // pixel w/h; null = free
   // Which way a ratio button works: trim the photo down to it, or grow past the
@@ -285,8 +287,6 @@ export default function Editor({
     if (panel === "ai") aiInputRef.current?.focus();
   }, [panel]);
 
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
   // The settings popup belongs to the bar: it goes when the bar does, and a
   // click anywhere else puts it away.
   const aiSettingsRef = useRef<HTMLDivElement>(null);
@@ -302,6 +302,8 @@ export default function Editor({
     return () => document.removeEventListener("mousedown", away);
   }, [aiSettingsOpen]);
 
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
   const stageSizeRef = useRef({ w: 0, h: 0 });
   stageSizeRef.current = stageSize;
   const [view, setView] = useState<Viewport>({ zoom: 1, x: 0, y: 0 });
@@ -330,11 +332,11 @@ export default function Editor({
   useEffect(() => {
     if (!shown) return;
     let cancelled = false;
-    loadImage(shown).then((el) => {
+    loadPhoto(shown).then(({ img: el, preview }) => {
       if (cancelled) return;
       setImg(el);
       try {
-        setEmptyArea(emptyMargins(el));
+        setEmptyArea(emptyMargins(preview)); // the small copy: no second decode
       } catch {
         setEmptyArea(null);
       }
@@ -365,11 +367,29 @@ export default function Editor({
 
       fromSwap.current = true; // this view change must NOT move the frame
       setView({ zoom, x, y });
+    }).catch((e) => {
+      if (!cancelled) setError(e instanceof Error ? e.message : "Could not show the image.");
     });
     return () => {
       cancelled = true;
     };
   }, [shown]);
+
+  // Have the likely next pictures decoded before they are asked for: the steps
+  // on either side, the original (Tab), and every version waiting to be judged.
+  useEffect(() => {
+    if (!active || index < 0) return;
+    const next = [
+      ...(candidates ?? []).map((c) => c.url),
+      history[index - 1],
+      history[index + 1],
+      history[0],
+    ].filter(Boolean);
+    const timer = window.setTimeout(() => {
+      for (const url of new Set(next)) loadPhoto(url, false).catch(() => {});
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [active, history, index, candidates]);
 
   // Remember the current framing whenever the user zooms/pans or fits/opens,
   // but ignore view changes that came from an image swap (guarded above).
@@ -704,11 +724,12 @@ export default function Editor({
             // Missing or wrong code: show the field and open the popup it is in.
             onCodeRequired();
             setPanel("ai");
+            setAiSettingsOpen(true);
           }
           if (!res.ok) throw new Error(await errorFromResponse(res));
           const out = await res.blob();
           if (out.size === 0) throw new Error("The model returned an empty image.");
-          return { url: URL.createObjectURL(out), mime: out.type || "image/png" };
+          return { url: photoUrl(out), mime: out.type || "image/png" };
         };
 
         const settled = await Promise.allSettled(Array.from({ length: runs }, send));
@@ -724,7 +745,6 @@ export default function Editor({
         if (got.length < runs) {
           setNotice(`${got.length} of ${runs} versions came back. Showing what arrived.`);
         }
-            setAiSettingsOpen(true);
 
         // One result is not a choice, so it is committed straight away. Several
         // are held out of the history until one is picked - a rejected version
@@ -978,6 +998,8 @@ export default function Editor({
   // keep latest panel/applyCrop for the (stable) key handler
   const panelRef = useRef(panel);
   panelRef.current = panel;
+  const aiSettingsOpenRef = useRef(aiSettingsOpen);
+  aiSettingsOpenRef.current = aiSettingsOpen;
   const applyCropRef = useRef(applyCrop);
   applyCropRef.current = applyCrop;
   const downloadRef = useRef(doDownload);
@@ -998,8 +1020,6 @@ export default function Editor({
   // space-to-pan + shortcuts
   useEffect(() => {
     const isTyping = (t: EventTarget | null) =>
-  const aiSettingsOpenRef = useRef(aiSettingsOpen);
-  aiSettingsOpenRef.current = aiSettingsOpen;
       t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
     const down = (e: KeyboardEvent) => {
       if (!activeRef.current) return;
@@ -1008,6 +1028,12 @@ export default function Editor({
       if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         if (!e.repeat) setPeek(true);
+        return;
+      }
+      // Esc closes the AI settings first, from wherever the focus is.
+      if (e.key === "Escape" && aiSettingsOpenRef.current) {
+        e.preventDefault();
+        setAiSettingsOpen(false);
         return;
       }
       // Judging results takes the keyboard over: the same ← / → that walk the
@@ -1030,12 +1056,6 @@ export default function Editor({
         }
         // § (the key left of 1 on a Swedish keyboard; ` elsewhere) or 0 is the
         // original, 1..n the versions, in the order the strip shows them.
-      // Esc closes the AI settings first, from wherever the focus is.
-      if (e.key === "Escape" && aiSettingsOpenRef.current) {
-        e.preventDefault();
-        setAiSettingsOpen(false);
-        return;
-      }
         if (k === "§" || e.code === "Backquote") {
           e.preventDefault();
           setPick(0);
@@ -1158,11 +1178,12 @@ export default function Editor({
     return { left: view.x, top: view.y, width: img.naturalWidth * view.zoom, height: img.naturalHeight * view.zoom };
   }, [img, view]);
 
-  const filter = adjustmentsToFilter(adjust);
+  const adjustDirty = adjustmentsToFilter(adjust) !== adjustmentsToFilter(NEUTRAL_ADJUSTMENTS);
+  // Even a filter that changes nothing costs a full extra pass on every frame.
+  const filter = adjustDirty && !peek ? adjustmentsToFilter(adjust) : "none";
   const cursor = panning ? "grabbing" : panel === "crop" ? "default" : "grab";
 
-  const panelTitle = panel === "crop" ? "Crop" : panel === "adjust" ? "Adjustments" : "AI Edit";
-  const adjustDirty = adjustmentsToFilter(adjust) !== adjustmentsToFilter(NEUTRAL_ADJUSTMENTS);
+  const panelTitle = panel === "crop" ? "Crop" : "Adjustments";
 
   return (
     <div style={{ display: active ? "flex" : "none", flex: 1, minHeight: 0 }}>
@@ -1240,22 +1261,15 @@ export default function Editor({
             </div>
           )}
 
-          {shown && imgBox && (
+          {shown && img && imgBox && (
             <>
-              <img
-                src={shown}
-                alt="editing"
-                draggable={false}
-                style={{
-                  position: "absolute",
-                  left: imgBox.left,
-                  top: imgBox.top,
-                  width: imgBox.width,
-                  height: imgBox.height,
-                  filter: peek ? "none" : filter, // the original, without a live adjustment over it
-                  imageRendering: view.zoom > 3 ? "pixelated" : "auto",
-                  boxShadow: "0 0 0 1px rgba(255,255,255,0.08), 0 12px 40px rgba(0,0,0,0.5)",
-                }}
+              <PhotoCanvas
+                url={img.src}
+                box={imgBox}
+                stage={stageSize}
+                active={active}
+                filter={filter}
+                pixelated={view.zoom > 3}
               />
               {panel === "crop" && (
                 <CropOverlay
@@ -1415,20 +1429,6 @@ export default function Editor({
                   style={{ flex: 1, minHeight: 40, maxHeight: 120, background: "var(--panel-2)" }}
                   disabled={aiBusy}
                 />
-                <button
-                  className="primary"
-                  onClick={() => void runAI()}
-                  disabled={aiBusy || !aiPrompt.trim()}
-                  style={{ height: 40 }}
-                  title="Enter"
-                >
-                  {aiBusy ? "…" : "Generate"}
-                </button>
-              </div>
-
-              {/* The last prompt, twice over: once to send it again as it was,
-                  once to get it back into the box to change. Only shown once
-                  there is one, so the bar starts as plain as before. */}
                 <div ref={aiSettingsRef} style={{ position: "relative", flexShrink: 0 }}>
                   <button
                     onClick={() => setAiSettingsOpen((v) => !v)}
@@ -1509,6 +1509,20 @@ export default function Editor({
                     </div>
                   )}
                 </div>
+                <button
+                  className="primary"
+                  onClick={() => void runAI()}
+                  disabled={aiBusy || !aiPrompt.trim()}
+                  style={{ height: 40 }}
+                  title="Enter"
+                >
+                  {aiBusy ? "…" : "Generate"}
+                </button>
+              </div>
+
+              {/* The last prompt, twice over: once to send it again as it was,
+                  once to get it back into the box to change. Only shown once
+                  there is one, so the bar starts as plain as before. */}
               {lastRun && (
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, minWidth: 0 }}>
                   <button
@@ -1619,7 +1633,7 @@ export default function Editor({
                         boxShadow: pick === i ? "0 0 0 2px rgba(76,141,255,0.35)" : "none",
                       }}
                     >
-                      {t.url && <img src={t.url} alt={t.name} style={thumbImg} draggable={false} />}
+                      {t.url && <Thumb url={t.url} name={t.name} style={thumbImg} />}
                       <span style={{ ...thumbLabel, color: pick === i ? "var(--text)" : "var(--muted)" }}>{t.name}</span>
                     </button>
                   )
@@ -1848,6 +1862,12 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="m18 14.5.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
     </>
   ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+    </>
+  ),
   zoomIn: (
     <>
       <circle cx="11" cy="11" r="7" />
@@ -1862,12 +1882,6 @@ const ICONS: Record<string, React.ReactNode> = {
   ),
   fit: <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />,
   fullscreen: <path d="M15 3h6v6M21 3l-7.5 7.5M9 21H3v-6M3 21l7.5-7.5" />,
-  settings: (
-    <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-    </>
-  ),
 };
 
 function Icon({ name }: { name: string }) {
@@ -2424,6 +2438,7 @@ function Select({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
+      if (open) e.stopPropagation(); // this list first, then whatever it sits in
       setOpen(false);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -2438,7 +2453,6 @@ function Select({
   return (
     <div ref={wrapRef} style={{ position: "relative" }} onKeyDown={onKeyDown}>
       <button
-      if (open) e.stopPropagation(); // this list first, then whatever it sits in
         type="button"
         onClick={() => setOpen((v) => !v)}
         role="combobox"
@@ -2754,28 +2768,14 @@ const aiBar: React.CSSProperties = {
   bottom: 18,
   transform: "translateX(-50%)",
   width: "min(680px, calc(100% - 32px))",
+  // No backdrop blur: it redraws with every frame of a pan, and at this
+  // opacity it hardly shows.
   background: "rgba(23,23,28,0.92)",
-  backdropFilter: "blur(8px)",
   border: "1px solid var(--border)",
   borderRadius: 12,
   padding: 12,
   boxShadow: "0 12px 40px rgba(0,0,0,0.55)",
 };
-const aiBarDropTarget: React.CSSProperties = {
-  zIndex: 151, // just over the workspace's drop overlay (150)
-  border: "2px dashed var(--accent)",
-};
-const refChip: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  // No backdrop blur: it redraws with every frame of a pan, and at this
-  // opacity it hardly shows.
-  gap: 6,
-  padding: "3px 4px 3px 3px",
-  borderRadius: 8,
-  border: "1px solid var(--border)",
-  background: "var(--panel-2)",
-  minWidth: 0,
 // Opens upwards from the cogwheel, lined up with its right edge.
 const aiSettingsPopup: React.CSSProperties = {
   position: "absolute",
@@ -2791,6 +2791,19 @@ const aiSettingsPopup: React.CSSProperties = {
   borderRadius: 12,
   boxShadow: "0 18px 50px rgba(0,0,0,0.6)",
 };
+const aiBarDropTarget: React.CSSProperties = {
+  zIndex: 151, // just over the workspace's drop overlay (150)
+  border: "2px dashed var(--accent)",
+};
+const refChip: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  padding: "3px 4px 3px 3px",
+  borderRadius: 8,
+  border: "1px solid var(--border)",
+  background: "var(--panel-2)",
+  minWidth: 0,
 };
 const refThumb: React.CSSProperties = {
   width: 28,

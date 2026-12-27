@@ -8,6 +8,8 @@
 // exhaust the tab. Blobs are held by the browser (and spilled to disk), and can
 // be released with revoke().
 
+import { forget, photoUrl } from "./bitmaps";
+
 export type Adjustments = {
   brightness: number; // %  (100 = neutral)
   contrast: number; // %
@@ -98,7 +100,10 @@ export function canvasFitScale(w: number, h: number): number {
 
 /** Release an object URL. Safe to call with null or with a non-blob URL. */
 export function revoke(url: string | null | undefined) {
-  if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
+  if (url && url.startsWith("blob:")) {
+    forget(url);
+    URL.revokeObjectURL(url);
+  }
 }
 
 export function adjustmentsToFilter(a: Adjustments): string {
@@ -139,7 +144,7 @@ export function canvasToBlob(
 
 /** Encode a canvas as PNG and hand back an object URL the caller now owns. */
 export async function canvasToUrl(canvas: HTMLCanvasElement): Promise<string> {
-  return URL.createObjectURL(await canvasToBlob(canvas, "image/png"));
+  return photoUrl(await canvasToBlob(canvas, "image/png"));
 }
 
 /**
@@ -155,7 +160,7 @@ export async function openImageFile(
     throw new Error(`${file.name || "That file"} is not an image.`);
   }
 
-  const url = URL.createObjectURL(file);
+  const url = photoUrl(file);
   let img: HTMLImageElement;
   try {
     img = await loadImage(url);
@@ -235,11 +240,12 @@ export type Margins = { left: number; top: number; right: number; bottom: number
  * allocating ~100 MB to answer a question a 400 px thumbnail answers just as
  * well, and the numbers only ever become prose in a prompt.
  */
-export function emptyMargins(img: HTMLImageElement): Margins | null {
+export function emptyMargins(img: HTMLImageElement | ImageBitmap): Margins | null {
   const edge = 400;
-  const scale = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(1, Math.round(img.naturalWidth * scale));
-  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const [fullW, fullH] = "naturalWidth" in img ? [img.naturalWidth, img.naturalHeight] : [img.width, img.height];
+  const scale = Math.min(1, edge / Math.max(fullW, fullH));
+  const w = Math.max(1, Math.round(fullW * scale));
+  const h = Math.max(1, Math.round(fullH * scale));
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
