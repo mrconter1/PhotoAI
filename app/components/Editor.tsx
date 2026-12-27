@@ -29,7 +29,9 @@ import {
   saveImagesToFolder,
   scaleCrop,
 } from "@/lib/image";
+import { loadPhoto, photoUrl } from "@/lib/bitmaps";
 import CropOverlay from "./CropOverlay";
+import PhotoCanvas, { Thumb } from "./PhotoCanvas";
 import {
   GOOGLE_ASPECTS,
   GOOGLE_SIZES,
@@ -44,7 +46,9 @@ import {
 import { hint } from "./styles";
 
 // Every entry in the left sidebar is one of three kinds: an action runs at
-// once, a popup opens over the sidebar, and these open in the side panel.
+// once, a popup opens over the sidebar, and these open a tool. Crop has its
+// controls in the side panel; AI Edit is the bar over the photo, and its
+// settings are behind the cogwheel there.
 type Panel = "crop" | "adjust" | "ai" | null;
 type Viewport = { zoom: number; x: number; y: number };
 
@@ -205,6 +209,7 @@ export default function Editor({
   const [adjust, setAdjust] = useState<Adjustments>(NEUTRAL_ADJUSTMENTS);
   // AI Edit is the tool the app is for, so every photo opens with it ready.
   const [panel, setPanel] = useState<Panel>("ai");
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false); // the cogwheel popup on the AI bar
   const [transformOpen, setTransformOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false); // the Save menu: current image / side by side
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
@@ -282,6 +287,21 @@ export default function Editor({
     if (panel === "ai") aiInputRef.current?.focus();
   }, [panel]);
 
+  // The settings popup belongs to the bar: it goes when the bar does, and a
+  // click anywhere else puts it away.
+  const aiSettingsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (panel !== "ai" || choosing) setAiSettingsOpen(false);
+  }, [panel, choosing]);
+  useEffect(() => {
+    if (!aiSettingsOpen) return;
+    const away = (e: MouseEvent) => {
+      if (!aiSettingsRef.current?.contains(e.target as Node)) setAiSettingsOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [aiSettingsOpen]);
+
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
   const stageSizeRef = useRef({ w: 0, h: 0 });
@@ -312,11 +332,11 @@ export default function Editor({
   useEffect(() => {
     if (!shown) return;
     let cancelled = false;
-    loadImage(shown).then((el) => {
+    loadPhoto(shown).then(({ img: el, preview }) => {
       if (cancelled) return;
       setImg(el);
       try {
-        setEmptyArea(emptyMargins(el));
+        setEmptyArea(emptyMargins(preview)); // the small copy: no second decode
       } catch {
         setEmptyArea(null);
       }
@@ -347,11 +367,29 @@ export default function Editor({
 
       fromSwap.current = true; // this view change must NOT move the frame
       setView({ zoom, x, y });
+    }).catch((e) => {
+      if (!cancelled) setError(e instanceof Error ? e.message : "Could not show the image.");
     });
     return () => {
       cancelled = true;
     };
   }, [shown]);
+
+  // Have the likely next pictures decoded before they are asked for: the steps
+  // on either side, the original (Tab), and every version waiting to be judged.
+  useEffect(() => {
+    if (!active || index < 0) return;
+    const next = [
+      ...(candidates ?? []).map((c) => c.url),
+      history[index - 1],
+      history[index + 1],
+      history[0],
+    ].filter(Boolean);
+    const timer = window.setTimeout(() => {
+      for (const url of new Set(next)) loadPhoto(url, false).catch(() => {});
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [active, history, index, candidates]);
 
   // Remember the current framing whenever the user zooms/pans or fits/opens,
   // but ignore view changes that came from an image swap (guarded above).
@@ -683,14 +721,15 @@ export default function Editor({
             ...(code ? { headers: { "x-access-code": code } } : {}),
           });
           if (res.status === 401) {
-            // Missing or wrong code: show the field and open the panel it is in.
+            // Missing or wrong code: show the field and open the popup it is in.
             onCodeRequired();
             setPanel("ai");
+            setAiSettingsOpen(true);
           }
           if (!res.ok) throw new Error(await errorFromResponse(res));
           const out = await res.blob();
           if (out.size === 0) throw new Error("The model returned an empty image.");
-          return { url: URL.createObjectURL(out), mime: out.type || "image/png" };
+          return { url: photoUrl(out), mime: out.type || "image/png" };
         };
 
         const settled = await Promise.allSettled(Array.from({ length: runs }, send));
@@ -959,6 +998,8 @@ export default function Editor({
   // keep latest panel/applyCrop for the (stable) key handler
   const panelRef = useRef(panel);
   panelRef.current = panel;
+  const aiSettingsOpenRef = useRef(aiSettingsOpen);
+  aiSettingsOpenRef.current = aiSettingsOpen;
   const applyCropRef = useRef(applyCrop);
   applyCropRef.current = applyCrop;
   const downloadRef = useRef(doDownload);
@@ -987,6 +1028,12 @@ export default function Editor({
       if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         if (!e.repeat) setPeek(true);
+        return;
+      }
+      // Esc closes the AI settings first, from wherever the focus is.
+      if (e.key === "Escape" && aiSettingsOpenRef.current) {
+        e.preventDefault();
+        setAiSettingsOpen(false);
         return;
       }
       // Judging results takes the keyboard over: the same ← / → that walk the
@@ -1131,11 +1178,12 @@ export default function Editor({
     return { left: view.x, top: view.y, width: img.naturalWidth * view.zoom, height: img.naturalHeight * view.zoom };
   }, [img, view]);
 
-  const filter = adjustmentsToFilter(adjust);
+  const adjustDirty = adjustmentsToFilter(adjust) !== adjustmentsToFilter(NEUTRAL_ADJUSTMENTS);
+  // Even a filter that changes nothing costs a full extra pass on every frame.
+  const filter = adjustDirty && !peek ? adjustmentsToFilter(adjust) : "none";
   const cursor = panning ? "grabbing" : panel === "crop" ? "default" : "grab";
 
-  const panelTitle = panel === "crop" ? "Crop" : panel === "adjust" ? "Adjustments" : "AI Edit";
-  const adjustDirty = adjustmentsToFilter(adjust) !== adjustmentsToFilter(NEUTRAL_ADJUSTMENTS);
+  const panelTitle = panel === "crop" ? "Crop" : "Adjustments";
 
   return (
     <div style={{ display: active ? "flex" : "none", flex: 1, minHeight: 0 }}>
@@ -1213,22 +1261,15 @@ export default function Editor({
             </div>
           )}
 
-          {shown && imgBox && (
+          {shown && img && imgBox && (
             <>
-              <img
-                src={shown}
-                alt="editing"
-                draggable={false}
-                style={{
-                  position: "absolute",
-                  left: imgBox.left,
-                  top: imgBox.top,
-                  width: imgBox.width,
-                  height: imgBox.height,
-                  filter: peek ? "none" : filter, // the original, without a live adjustment over it
-                  imageRendering: view.zoom > 3 ? "pixelated" : "auto",
-                  boxShadow: "0 0 0 1px rgba(255,255,255,0.08), 0 12px 40px rgba(0,0,0,0.5)",
-                }}
+              <PhotoCanvas
+                url={img.src}
+                box={imgBox}
+                stage={stageSize}
+                active={active}
+                filter={filter}
+                pixelated={view.zoom > 3}
               />
               {panel === "crop" && (
                 <CropOverlay
@@ -1270,7 +1311,7 @@ export default function Editor({
           {/* floating AI prompt bar, below the image */}
           {panel === "ai" && !choosing && (
             <div
-              className="ai-bar"
+              className={aiSettingsOpen ? "ai-bar ai-bar-open" : "ai-bar"}
               style={{
                 ...aiBar,
                 // Lifted over the workspace's drop overlay while files are in
@@ -1388,6 +1429,86 @@ export default function Editor({
                   style={{ flex: 1, minHeight: 40, maxHeight: 120, background: "var(--panel-2)" }}
                   disabled={aiBusy}
                 />
+                <div ref={aiSettingsRef} style={{ position: "relative", flexShrink: 0 }}>
+                  <button
+                    onClick={() => setAiSettingsOpen((v) => !v)}
+                    aria-label="AI settings"
+                    aria-haspopup="dialog"
+                    aria-expanded={aiSettingsOpen}
+                    title="AI settings: model, shape and resolution"
+                    style={{
+                      height: 40,
+                      width: 40,
+                      padding: 0,
+                      display: "grid",
+                      placeItems: "center",
+                      color: aiSettingsOpen ? "var(--accent)" : undefined,
+                      borderColor: aiSettingsOpen ? "var(--accent)" : undefined,
+                    }}
+                  >
+                    <Icon name="settings" />
+                  </button>
+                  {aiSettingsOpen && (
+                    <div role="dialog" aria-label="AI settings" style={aiSettingsPopup}>
+                    <Field label="Model">
+                      <Select
+                        value={aiModel}
+                        onChange={setAiModel}
+                        options={models.map((m) => ({ value: m.id, label: `${PROVIDER_NAME[m.provider]} · ${m.id}` }))}
+                        placeholder={models.length ? "Pick a model" : "Loading…"}
+                      />
+                    </Field>
+                    {provider === "openai" ? (
+                      <>
+                        <Field label="Output size" hint="OpenAI works at one of three fixed sizes. Match input picks the nearest.">
+                          <Select value={aiAspect} onChange={setAiAspect} options={OPENAI_ASPECTS} />
+                        </Field>
+                        <Field label="Quality" hint="Higher is slower and costs more per image.">
+                          <Select value={aiSize} onChange={setAiSize} options={OPENAI_QUALITIES} />
+                        </Field>
+                      </>
+                    ) : (
+                      <>
+                        <Field label="Aspect ratio">
+                          <Select
+                            value={aiAspect}
+                            onChange={setAiAspect}
+                            options={[
+                              { value: "", label: "Match input" },
+                              ...GOOGLE_ASPECTS.map((r) => ({ value: r, label: r })),
+                            ]}
+                          />
+                        </Field>
+                        <Field
+                          label="Resolution"
+                          hint={`Match photo picks the tier nearest the photo's own size. Also sets how large a copy is uploaded: up to ${AI_MAX_EDGE[effectiveSize] ?? AI_MAX_EDGE[""]} px on the long edge.`}
+                        >
+                          <Select
+                            value={aiSize}
+                            onChange={setAiSize}
+                            options={[
+                              { value: "", label: photoTier ? `Match photo (${photoTier})` : "Match photo" },
+                              ...GOOGLE_SIZES.map((s) => ({ value: s, label: s })),
+                            ]}
+                          />
+                        </Field>
+                      </>
+                    )}
+                    {codeRequired && (
+                      <Field label="Access code" hint="This site asks for a code before it runs an AI edit. It is kept in this browser.">
+                        <input
+                          type="password"
+                          value={accessCode}
+                          onChange={(e) => setAccessCode(e.target.value)}
+                          placeholder="Access code"
+                          autoComplete="off"
+                          aria-label="Access code"
+                        />
+                      </Field>
+                    )}
+                    </div>
+                  )}
+                </div>
                 <button
                   className="primary"
                   onClick={() => void runAI()}
@@ -1512,7 +1633,7 @@ export default function Editor({
                         boxShadow: pick === i ? "0 0 0 2px rgba(76,141,255,0.35)" : "none",
                       }}
                     >
-                      {t.url && <img src={t.url} alt={t.name} style={thumbImg} draggable={false} />}
+                      {t.url && <Thumb url={t.url} name={t.name} style={thumbImg} />}
                       <span style={{ ...thumbLabel, color: pick === i ? "var(--text)" : "var(--muted)" }}>{t.name}</span>
                     </button>
                   )
@@ -1549,8 +1670,8 @@ export default function Editor({
         <StatusBar img={img} zoom={view.zoom} />
       </div>
 
-      {/* RIGHT: whatever the selected sidebar entry needs */}
-      {current && panel && (
+      {/* RIGHT: the controls of the selected tool. AI Edit has none here. */}
+      {current && panel && panel !== "ai" && (
         <aside style={sidePanel}>
           <div style={panelHeader}>
             <span style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.6 }}>
@@ -1697,74 +1818,6 @@ export default function Editor({
               <p style={hint}>Adjustments apply when you let go of a slider. Ctrl+Z steps back.</p>
             </div>
           )}
-
-          {panel === "ai" && (
-            <div style={panelBody}>
-              <Field label="Model" hint="Every image model the configured keys can reach. The choice is remembered.">
-                <Select
-                  value={aiModel}
-                  onChange={setAiModel}
-                  options={models.map((m) => ({ value: m.id, label: `${PROVIDER_NAME[m.provider]} · ${m.id}` }))}
-                  placeholder={models.length ? "Pick a model" : "Loading…"}
-                />
-              </Field>
-              {provider === "openai" ? (
-                <>
-                  <Field label="Output size" hint="OpenAI works at one of three fixed sizes. Match input picks the nearest.">
-                    <Select value={aiAspect} onChange={setAiAspect} options={OPENAI_ASPECTS} />
-                  </Field>
-                  <Field label="Quality" hint="Higher is slower and costs more per image.">
-                    <Select value={aiSize} onChange={setAiSize} options={OPENAI_QUALITIES} />
-                  </Field>
-                </>
-              ) : (
-                <>
-                  <Field label="Aspect ratio">
-                    <Select
-                      value={aiAspect}
-                      onChange={setAiAspect}
-                      options={[
-                        { value: "", label: "Match input" },
-                        ...GOOGLE_ASPECTS.map((r) => ({ value: r, label: r })),
-                      ]}
-                    />
-                  </Field>
-                  <Field
-                    label="Resolution"
-                    hint={`Match photo picks the tier nearest the photo's own size. Also sets how large a copy is uploaded: up to ${AI_MAX_EDGE[effectiveSize] ?? AI_MAX_EDGE[""]} px on the long edge.`}
-                  >
-                    <Select
-                      value={aiSize}
-                      onChange={setAiSize}
-                      options={[
-                        { value: "", label: photoTier ? `Match photo (${photoTier})` : "Match photo" },
-                        ...GOOGLE_SIZES.map((s) => ({ value: s, label: s })),
-                      ]}
-                    />
-                  </Field>
-                </>
-              )}
-              {codeRequired && (
-                <Field label="Access code" hint="This site asks for a code before it runs an AI edit. It is kept in this browser.">
-                  <input
-                    type="password"
-                    value={accessCode}
-                    onChange={(e) => setAccessCode(e.target.value)}
-                    placeholder="Access code"
-                    autoComplete="off"
-                    aria-label="Access code"
-                  />
-                </Field>
-              )}
-              <p style={hint}>Type the edit in the bar over the photo, then press Enter.</p>
-              {emptyArea && (
-                <p style={{ ...hint, color: "var(--text)" }}>
-                  This photo has empty space around it. Use <strong>Fill empty space</strong> in the bar over the
-                  photo to have the model extend the picture into it.
-                </p>
-              )}
-            </div>
-          )}
         </aside>
       )}
     </div>
@@ -1807,6 +1860,12 @@ const ICONS: Record<string, React.ReactNode> = {
     <>
       <path d="M11 3.5 12.7 8l4.5 1.7-4.5 1.8L11 16l-1.7-4.5L4.8 9.7 9.3 8z" />
       <path d="m18 14.5.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
     </>
   ),
   zoomIn: (
@@ -2379,6 +2438,7 @@ function Select({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
+      if (open) e.stopPropagation(); // this list first, then whatever it sits in
       setOpen(false);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -2708,12 +2768,28 @@ const aiBar: React.CSSProperties = {
   bottom: 18,
   transform: "translateX(-50%)",
   width: "min(680px, calc(100% - 32px))",
+  // No backdrop blur: it redraws with every frame of a pan, and at this
+  // opacity it hardly shows.
   background: "rgba(23,23,28,0.92)",
-  backdropFilter: "blur(8px)",
   border: "1px solid var(--border)",
   borderRadius: 12,
   padding: 12,
   boxShadow: "0 12px 40px rgba(0,0,0,0.55)",
+};
+// Opens upwards from the cogwheel, lined up with its right edge.
+const aiSettingsPopup: React.CSSProperties = {
+  position: "absolute",
+  right: 0,
+  bottom: "calc(100% + 10px)",
+  zIndex: 42,
+  width: 300,
+  display: "grid",
+  gap: 14,
+  padding: 14,
+  background: "var(--panel-2)",
+  border: "1px solid var(--border)",
+  borderRadius: 12,
+  boxShadow: "0 18px 50px rgba(0,0,0,0.6)",
 };
 const aiBarDropTarget: React.CSSProperties = {
   zIndex: 151, // just over the workspace's drop overlay (150)

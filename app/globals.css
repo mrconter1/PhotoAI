@@ -120,7 +120,8 @@ select:focus {
   opacity: 0.55;
   transition: opacity 0.15s ease;
 }
-.ai-bar:hover {
+.ai-bar:hover,
+.ai-bar-open {
   opacity: 1;
 }
 /* In fullscreen the bar takes less height. */
